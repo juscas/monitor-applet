@@ -202,7 +202,7 @@ public partial class MainWindow : Window
 
         // Measure the hint line on its own: re-measuring Root before the window is shown returns the cached size.
         // The hint is two lines: details and timing, then what a click does.
-        Tip.Text = "M\nM\nM\nM";
+        Tip.Text = "M\nM\nM\nM\nM";
         Tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var withTip = _ch + Math.Ceiling(Tip.DesiredSize.Height) + 1;
 
@@ -336,19 +336,50 @@ public partial class MainWindow : Window
         return $" {Fit(st.Name, 26 + Math.Max(1, _cfg.Style.BarWidth) + 1, pad: false)} {st.Word}{took}";
     }
 
-    /// <summary>The info box's first line: full name, then progress bar, state and elapsed time.</summary>
-    string HeadLine(ItemStatus st)
+string BarText(double p, int w)
     {
-        var y = _cfg.Style;
+        int n = (int)Math.Round(Math.Clamp(p, 0, 1) * w);
+        return string.Concat(Enumerable.Repeat(_cfg.Style.BarFilled, n)) + string.Concat(Enumerable.Repeat(_cfg.Style.BarEmpty, w - n));
+    }
+
+    /// <summary>
+    /// Fills the info box for a hovered status. The coloured, bold parts are the status itself: its title, and for a
+    /// running build two bars lined up, "run" for the whole action and "stage" for the job it is on.
+    /// </summary>
+    void FillInfo(Segment seg)
+    {
+        var st = seg.Status;
+        var color = new SolidColorBrush(KindColor(st.Kind));
+        void Add(string text, bool strong = false) => Tip.Inlines.Add(new System.Windows.Documents.Run(text)
+            { Foreground = strong ? color : _dim, FontWeight = strong ? FontWeights.Bold : FontWeights.Normal });
+
+        Tip.Inlines.Clear();
+        var title = st.Title ?? st.Name;
         if (st.Kind == Kind.Running && st.Progress is double p)
         {
-            int w = Math.Max(1, y.BarWidth);
-            int n = (int)Math.Round(Math.Clamp(p, 0, 1) * w);
-            var bar = string.Concat(Enumerable.Repeat(y.BarFilled, n)) + string.Concat(Enumerable.Repeat(y.BarEmpty, w - n));
-            var elapsed = st.Started is { } s0 ? "  " + StatusSource.Span(DateTimeOffset.UtcNow - s0) : "";
-            return $"{st.Name}  {bar} {st.Word.Trim()}{elapsed}";
+            const int w = 16;
+            Add(title, true);
+            Add("\nrun    ");
+            Add($"{BarText(p, w)} {(int)(p * 100),3}%", true);
+            if (st.Stage is { } g)
+            {
+                Add("\nstage  ");
+                Add($"{BarText(g.Progress, w)} {(int)(g.Progress * 100),3}%", true);
+                var where = g.StepName is null ? g.JobName : $"{g.JobName} › {g.StepName}";
+                var steps = g.Steps > 0 ? $" · step {Math.Min(g.StepsDone + 1, g.Steps)}/{g.Steps}" : "";
+                Add($"  job {g.Job}/{g.Jobs} {where}{steps}");
+            }
+            else Add($"\n{st.Detail}");
         }
-        return $"{st.Name}  {st.Word}";
+        else
+        {
+            Add($"{title}  {st.Word}", true);
+            Add($"\n{st.Detail}");
+        }
+        var timing = StatusSource.Timing(seg.Item, st);
+        if (timing is not null) Add("\n" + timing);
+        var click = st.ClickHint.Contains("right-click") ? st.ClickHint : st.ClickHint + "  ·  right-click for more";
+        Add($"\nclick: {click}");
     }
 
     static string Fit(string s, int n, bool pad = true) => s.Length > n ? s[..(n - 1)] + "…" : pad ? s.PadRight(n) : s;
@@ -384,14 +415,7 @@ public partial class MainWindow : Window
                 : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
         if (text is null && hovered is not null)
         {
-            // Up to four lines: name, progress and state in the status colour; details; timing; what a click does.
-            var st = hovered.Status;
-            var timing = StatusSource.Timing(hovered.Item, st);
-            Tip.Inlines.Clear();
-            Tip.Inlines.Add(new System.Windows.Documents.Run(HeadLine(st)) { Foreground = new SolidColorBrush(KindColor(st.Kind)) });
-            var click = st.ClickHint.Contains("right-click") ? st.ClickHint : st.ClickHint + "  ·  right-click for more";
-            Tip.Inlines.Add(new System.Windows.Documents.Run(
-                $"\n{st.Detail}{(timing is null ? "" : "\n" + timing)}\nclick: {click}"));
+            FillInfo(hovered);
             Tip.Foreground = _dim;
             TipRow.Visibility = Visibility.Visible;
             return;

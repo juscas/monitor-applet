@@ -2,6 +2,9 @@ using System.Text.Json;
 
 namespace MonitorApplet;
 
+/// <summary>Where a running build is: job and step names, steps done of total, that job's progress, job n of m.</summary>
+public sealed record Stage(string JobName, string? StepName, int StepsDone, int Steps, double Progress, int Job, int Jobs);
+
 public enum Kind { Loading, Running, Ok, Fail, Review, Idle, Error }
 
 public sealed record ItemStatus(
@@ -19,6 +22,15 @@ public sealed record ItemStatus(
 
     /// <summary>When the run finished, or when the PR was last updated.</summary>
     public DateTimeOffset? Finished { get; init; }
+
+    /// <summary>The run's own title (its run-name), e.g. "manual build feat/x (backend dev) #253".</summary>
+    public string? Title { get; init; }
+
+    /// <summary>Who started the run, or who opened the PR.</summary>
+    public string? By { get; init; }
+
+    /// <summary>For a running build: the job and step it is on, and that job's own progress.</summary>
+    public Stage? Stage { get; init; }
 
     public static ItemStatus Loading(string name) => new(Kind.Loading, name, "...", "loading", null, "wait for the first update");
 }
@@ -97,16 +109,21 @@ public static class StatusSource
         var url = Str(r, "html_url") ?? wfUrl;
         var started = Date(r, "run_started_at");
         var updated = Date(r, "updated_at");
+        var title = Str(r, "display_title") is { Length: > 0 } dt ? $"{dt} #{num}" : null;
+        var actor = r.TryGetProperty("actor", out var a) && a.ValueKind == JsonValueKind.Object ? Str(a, "login") : null;
+        var trig = r.TryGetProperty("triggering_actor", out var ta) && ta.ValueKind == JsonValueKind.Object ? Str(ta, "login") : null;
+        var by = trig is not null && actor is not null && trig != actor ? $"{actor} (rerun by {trig})" : actor ?? trig;
 
         // Timing (started, running for, took, finished) is added by the bar so it can tick every second.
         if (status != "completed")
         {
             using var jd = await Gh.JsonAsync("api", $"repos/{it.Repo}/actions/runs/{id}/jobs?per_page=100");
-            var (progress, step) = JobProgress(jd.RootElement.GetProperty("jobs"));
+            var (progress, stage) = JobProgress(jd.RootElement.GetProperty("jobs"));
+            var step = stage is null ? null : stage.StepName is null ? stage.JobName : $"{stage.JobName} › {stage.StepName}";
             bool queued = progress <= 0 && status is "queued" or "waiting" or "requested" or "pending";
             var word = queued ? "queued" : $"{(int)(progress * 100),3}%";
-            return new ItemStatus(Kind.Running, name, word, $"#{num} · {Trunc(step ?? (queued ? "queued" : "running"), 40)}", url, $"open run #{num}", progress, id)
-            { Started = started };
+            return new ItemStatus(Kind.Running, name, word, $"stage: {Trunc(step ?? (queued ? "queued" : "starting"), 70)}", url, $"open run #{num}", progress, id)
+            { Started = started, Title = title, By = by, Stage = stage };
         }
 
         ItemStatus done;
@@ -123,7 +140,7 @@ public static class StatusSource
                     where = FailedAt(jd.RootElement.GetProperty("jobs"));
                 }
                 catch { }
-                var at = where is null ? "" : " at " + Trunc(where, 40);
+                var at = where is null ? "" : " at " + Trunc(where, 70);
                 done = new(Kind.Fail, name, concl == "timed_out" ? "timeout" : "FAILED", $"#{num} failed{at}", url,
                     $"open run #{num} · right-click to rerun", null, id);
                 break;
@@ -134,35 +151,46 @@ public static class StatusSource
                 done = new(Kind.Idle, name, concl ?? "done", $"#{num} {concl}", url, $"open run #{num}", null, id);
                 break;
         }
-        return done with { Started = started, Finished = updated };
+        return done with { Started = started, Finished = updated, Title = title, By = by };
     }
 
-    static (double progress, string? step) JobProgress(JsonElement jobs)
+/// <summary>
+    /// Progress of the whole run, weighted by steps across the jobs that actually run (skipped jobs are left out),
+    /// and the stage it is at: the running job and step, with that job's own progress.
+    /// </summary>
+    static (double progress, Stage? stage) JobProgress(JsonElement jobs)
     {
-        int n = 0;
-        double sum = 0;
-        string? current = null;
+        double done = 0, total = 0;
+        int jobCount = 0, jobIndex = 0;
+        Stage? stage = null;
         foreach (var j in jobs.EnumerateArray())
         {
-            n++;
             var js = Str(j, "status");
-            if (js == "completed") { sum += 1; continue; }
-            if (js != "in_progress") continue;
-            if (j.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array && steps.GetArrayLength() > 0)
-            {
-                int total = 0, done = 0;
-                foreach (var s in steps.EnumerateArray())
+            if (Str(j, "conclusion") == "skipped") continue;
+            jobCount++;
+            int steps = 0, stepsDone = 0;
+            string? stepName = null;
+            if (j.TryGetProperty("steps", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var st in arr.EnumerateArray())
                 {
-                    total++;
-                    var ss = Str(s, "status");
-                    if (ss == "completed") done++;
-                    else if (ss == "in_progress") current ??= $"{Str(j, "name")} / {Str(s, "name")}";
+                    steps++;
+                    var ss = Str(st, "status");
+                    if (ss == "completed") stepsDone++;
+                    else if (ss == "in_progress") stepName ??= Str(st, "name");
                 }
-                sum += (double)done / total;
+            // A job whose steps aren't known yet counts as one unit.
+            int weight = Math.Max(1, steps);
+            total += weight;
+            if (js == "completed") done += weight;
+            else if (steps > 0) done += stepsDone;
+            if (js == "in_progress" && stage is null)
+            {
+                jobIndex = jobCount;
+                stage = new Stage(Str(j, "name") ?? "job", stepName, stepsDone, steps, steps == 0 ? 0 : (double)stepsDone / steps, 0, 0);
             }
-            current ??= Str(j, "name");
         }
-        return (n == 0 ? 0 : Math.Clamp(sum / n, 0, 1), current);
+        if (stage is not null) stage = stage with { Job = jobIndex, Jobs = jobCount };
+        return (total == 0 ? 0 : Math.Clamp(done / total, 0, 1), stage);
     }
 
     static string? FailedAt(JsonElement jobs)
@@ -173,7 +201,7 @@ public static class StatusSource
             if (j.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array)
                 foreach (var s in steps.EnumerateArray())
                     if (Str(s, "conclusion") is "failure" or "timed_out")
-                        return $"{Str(j, "name")} / {Str(s, "name")}";
+                        return $"{Str(j, "name")} › {Str(s, "name")}";
             return Str(j, "name");
         }
         return null;
@@ -182,7 +210,7 @@ public static class StatusSource
     static async Task<ItemStatus> PullRequest(WatchItem it)
     {
         using var doc = await Gh.JsonAsync("pr", "view", it.Number.ToString()!, "-R", it.Repo!,
-            "--json", "number,title,state,isDraft,reviewDecision,url,statusCheckRollup,createdAt,updatedAt");
+            "--json", "number,title,state,isDraft,reviewDecision,url,statusCheckRollup,createdAt,updatedAt,author");
         var r = doc.RootElement;
         var title = Str(r, "title") ?? "";
         var url = Str(r, "url");
@@ -218,7 +246,8 @@ public static class StatusSource
         bool draft = r.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True;
 
         ItemStatus Pr(Kind k, string word, string hint) =>
-            new ItemStatus(k, name, word, detail, url, hint) { Started = Date(r, "createdAt"), Finished = Date(r, "updatedAt") };
+            new ItemStatus(k, name, word, detail, url, hint) { Started = Date(r, "createdAt"), Finished = Date(r, "updatedAt"),
+              By = r.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object ? Str(au, "login") : null };
 
         if (state == "MERGED") return Pr(Kind.Ok, "merged", "open PR");
         if (state == "CLOSED") return Pr(Kind.Idle, "closed", "open PR");
@@ -234,13 +263,14 @@ public static class StatusSource
     {
         if (st.Started is not { } s) return null;
         var now = DateTimeOffset.UtcNow;
+        var by = st.By is null ? "" : " by " + st.By;
         if (it.Type == "pr")
-            return $"opened {Clock(s)}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
+            return $"opened {Clock(s)}{by}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
         if (st.Kind == Kind.Running)
-            return $"started {Clock(s)} · running {Span(now - s)}";
+            return $"started {Clock(s)}{by} · running {Span(now - s)}";
         if (st.Finished is { } f)
-            return $"started {Clock(s)} · took {Span(f - s)} · finished {Ago(f)}";
-        return $"started {Clock(s)}";
+            return $"started {Clock(s)}{by} · took {Span(f - s)} · finished {Ago(f)}";
+        return $"started {Clock(s)}{by}";
     }
 
     /// <summary>Local time, with the date when it isn't today.</summary>

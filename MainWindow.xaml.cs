@@ -1230,6 +1230,41 @@ string BarText(double p, int w)
                 }
                 await Task.Delay(200);
                 break;
+            case { } m when m.StartsWith("anim"):
+            {
+                // Self-test: records the "just now" animation as it plays on a few tiles, as numbered frames
+                // named <snapshot>_<ms since start>.png. "anim:1,3" picks the tiles; the first also flashes.
+                var picks = m.Length > 5 ? m[5..].Split(',').Select(int.Parse).Where(i => i < _segs.Count).ToList() : [0];
+                foreach (var i in picks)
+                {
+                    var s = _segs[i];
+                    s.FreshUntil = DateTime.MaxValue;
+                    s.Fresh = true;
+                    s.Sweep.Fill = new SolidColorBrush(KindColor(s.Status.Kind));
+                    s.Sweep.Visibility = Visibility.Visible;
+                    StartJustNow(s);
+                }
+                Flash(_segs[picks[0]]);
+                UpdateLayout();
+                var sw = Stopwatch.StartNew();
+                var stem = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_snapshotPath!)!, System.IO.Path.GetFileNameWithoutExtension(_snapshotPath));
+                while (sw.ElapsedMilliseconds < 4300)
+                {
+                    await Task.Delay(30);
+                    var t = sw.ElapsedMilliseconds;
+                    var fr = new RenderTargetBitmap((int)Math.Ceiling(ActualWidth * scale), (int)Math.Ceiling(ActualHeight * scale),
+                        96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    fr.Render(Root);
+                    var o = Root.TranslatePoint(new Point(0, 0), this);
+                    var e = new PngBitmapEncoder();
+                    e.Frames.Add(BitmapFrame.Create(new CroppedBitmap(fr, new Int32Rect((int)(o.X * scale), (int)(o.Y * scale),
+                        Math.Min((int)Math.Ceiling(Root.ActualWidth * scale), fr.PixelWidth - (int)(o.X * scale)),
+                        Math.Min((int)Math.Ceiling(Root.ActualHeight * scale), fr.PixelHeight - (int)(o.Y * scale))))));
+                    using (var fs = File.Create($"{stem}_{t:00000}.png")) e.Save(fs);
+                }
+                Application.Current.Shutdown();
+                return;
+            }
             case "badges":
             {
                 // Self-test: the real count badge in a range of fonts, with a spinner frame for scale.

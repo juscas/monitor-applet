@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     int _frame;
     Geometry[] _frames = [];
     Rect _spinCircle; // the circle the spinner's frames trace, in cell coordinates
+    Point _dotCenter; // the middle of a status dot as drawn in its cell: where a count badge is centred
     FontFamily _font = null!;
     Typeface _typeface = null!;
     double _charW, _cellW, _cellH;
@@ -127,6 +128,10 @@ public partial class MainWindow : Window
         var all = _frames.Select(g => g.Bounds).Where(b => !b.IsEmpty).Aggregate(Rect.Union);
         var dia = Math.Round(Math.Max(all.Width, all.Height) + s.SpinnerOutline);
         _spinCircle = new Rect(all.X + all.Width / 2 - dia / 2, all.Y + all.Height / 2 - dia / 2, dia, dia);
+        // The dot is drawn centred across the cell from its top, so its ink tells where a badge should sit.
+        var dot = Measure(s.SymbolOk);
+        var db = dot.BuildGeometry(new Point((_cellW - dot.WidthIncludingTrailingWhitespace) / 2, 0)).Bounds;
+        _dotCenter = db.IsEmpty ? new Point(_cellW / 2, _cellH / 2) : new Point(db.X + db.Width / 2, db.Y + db.Height / 2);
 
         _spin.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.SpinnerIntervalMs, 30, 2000));
     }
@@ -225,45 +230,52 @@ public partial class MainWindow : Window
         Place();
     }
 
-    /// <summary>A circle the size of the spinner's, holding the number's outline; two digits stretch it into a pill.</summary>
+/// <summary>An empty badge: a circle the size of the spinner's, with the number drawn on it by SetBadge.</summary>
     (Border, ShapePath) MakeBadge()
     {
         var ink = new ShapePath
         {
             Fill = new SolidColorBrush(Col(_cfg.Theme.Background)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            SnapsToDevicePixels = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Stretch = Stretch.None,
         };
-        var d = _spinCircle.Height;
+        var d = Math.Round(_spinCircle.Height);
         var b = new Border
         {
             CornerRadius = new CornerRadius(d / 2),
-            Padding = new Thickness(d * 0.22, 0, d * 0.22, 0),
-            MinWidth = d,
             Height = d,
+            Width = d,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
             Child = ink,
         };
         return (b, ink);
     }
 
     /// <summary>
-    /// The number as an outline, sized so its digits are 60% of the circle's height and moved so the ink itself
-    /// starts at 0,0. Centring that box centres what you see, whatever the font's own spacing above and below.
+    /// Draws the number on a badge. The digits are an outline 60% of the circle's height, moved so the middle of
+    /// the ink is the middle of the badge: no layout or font spacing involved. Two digits widen the circle into a pill.
+    /// When placed in a status cell, the badge is centred on where the dot would be, on whole pixels.
     /// </summary>
-    Geometry NumberInk(string text, string font)
+    void SetBadge(Border b, ShapePath ink, string text, string font, bool inCell)
     {
+        var d = b.Height;
         var face = new Typeface(new FontFamily(font), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
         FormattedText Ft(double size) => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, size,
             Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         var probe = Ft(100).BuildGeometry(new Point()).Bounds;
-        var size = 100 * (_spinCircle.Height * 0.6) / Math.Max(1, probe.Height);
+        var size = 100 * (d * 0.6) / Math.Max(1, probe.Height);
         var g = Ft(size).BuildGeometry(new Point());
         var r = g.Bounds;
-        g.Transform = new TranslateTransform(-r.X, -r.Y);
+        var w = Math.Max(d, Math.Round(r.Width + d * 0.5));
+        b.Width = w;
+        g.Transform = new TranslateTransform(w / 2 - (r.X + r.Width / 2), d / 2 - (r.Y + r.Height / 2));
         var flat = g.GetFlattenedPathGeometry();
         flat.Freeze();
-        return flat;
+        ink.Data = flat;
+        if (inCell)
+            b.Margin = new Thickness(Math.Max(0, Math.Round(_dotCenter.X - w / 2)), Math.Round(_dotCenter.Y - d / 2), 0, 0);
     }
 
     Segment MakeSegment(WatchItem item, ItemStatus status)
@@ -283,9 +295,6 @@ public partial class MainWindow : Window
         cell.Children.Add(s.Symbol);
         // List statuses show a count badge instead: a dark number in a circle the size of the spinner.
         (s.Badge, s.BadgeInk) = MakeBadge();
-        s.Badge.HorizontalAlignment = HorizontalAlignment.Left;
-        s.Badge.VerticalAlignment = VerticalAlignment.Top;
-        s.Badge.Margin = new Thickness(_spinCircle.X, _spinCircle.Y, 0, 0);
         s.Badge.Visibility = Visibility.Collapsed;
         cell.Children.Add(s.Badge);
 
@@ -367,7 +376,7 @@ public partial class MainWindow : Window
             s.Symbol.Visibility = counted ? Visibility.Collapsed : Visibility.Visible;
             if (counted)
             {
-                s.BadgeInk.Data = NumberInk(st.Count > 99 ? "99+" : st.Count!.Value.ToString(), _cfg.Style.CountFont);
+                SetBadge(s.Badge, s.BadgeInk, st.Count > 99 ? "99+" : st.Count!.Value.ToString(), _cfg.Style.CountFont, inCell: true);
                 s.Badge.Background = brush;
             }
             s.Symbol.Text = st.Kind switch
@@ -1032,7 +1041,7 @@ string BarText(double p, int w)
         var deadline = DateTime.UtcNow.AddSeconds(25);
         while (DateTime.UtcNow < deadline && _segs.Any(s => s.Status.Kind == Kind.Loading))
             await Task.Delay(300);
-        const double scale = 2;
+        double scale = double.TryParse(Environment.GetEnvironmentVariable("MONITOR_SNAPSHOT_SCALE"), NumberStyles.Float, CultureInfo.InvariantCulture, out var sc) ? sc : 2;
         void SavePng(BitmapSource bmp)
         {
             var e = new PngBitmapEncoder();
@@ -1076,17 +1085,19 @@ string BarText(double p, int w)
                     {
                         var (b, ink) = MakeBadge();
                         b.Background = brush;
-                        ink.Data = NumberInk(n, f);
-                        b.VerticalAlignment = VerticalAlignment.Center;
-                        row.Children.Add(new Grid { Height = _cellH, Children = { b } });
+                        // Same cell as on the bar, next to a real dot for comparison.
+                        SetBadge(b, ink, n, f, inCell: true);
+                        row.Children.Add(new Grid { MinWidth = _cellW, Height = _cellH, Children = { b } });
+                        row.Children.Add(Text(" rv ", _dim));
+                        row.Children.Add(new Grid { Width = _cellW, Height = _cellH, Children = { new TextBlock { Text = _cfg.Style.SymbolOk, Foreground = brush, FontFamily = _font, FontSize = _cfg.Style.FontSize, FontWeight = _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center } } });
                         row.Children.Add(Text(" rv  ", _dim));
                     }
                     panel.Children.Add(row);
                 }
                 panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 panel.Arrange(new Rect(panel.DesiredSize));
-                var pb = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * 3), (int)Math.Ceiling(panel.ActualHeight * 3),
-                    96 * 3, 96 * 3, PixelFormats.Pbgra32);
+                var pb = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * scale), (int)Math.Ceiling(panel.ActualHeight * scale),
+                    96 * scale, 96 * scale, PixelFormats.Pbgra32);
                 pb.Render(panel);
                 SavePng(pb);
                 Application.Current.Shutdown();

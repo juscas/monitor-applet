@@ -420,8 +420,7 @@ public partial class MainWindow : Window
             }
             s.Symbol.Text = st.Kind switch
             {
-                Kind.Ok => y.SymbolOk,
-                Kind.Merged => y.SymbolMerged,
+                Kind.Ok or Kind.Merged => y.SymbolOk,
                 Kind.Fail => y.SymbolFail,
                 Kind.Review => y.SymbolReview,
                 Kind.Error => y.SymbolError,

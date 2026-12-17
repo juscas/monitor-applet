@@ -54,6 +54,12 @@ public sealed class ThemeConfig
     public string Ok { get; set; } = "#8cc152";
     public string Fail { get; set; } = "#ed5d5c";
     public string Review { get; set; } = "#e3a43a";
+
+    /// <summary>Who started a run or opened a PR, in the info box.</summary>
+    public string User { get; set; } = "#c39bd3";
+
+    /// <summary>When it started, in the info box.</summary>
+    public string Time { get; set; } = "#6cc4b8";
 }
 
 public sealed class AppConfig

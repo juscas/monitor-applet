@@ -67,7 +67,7 @@ Add a word after the link to set its tag, for example `owner/repo#418 lobby`.
     "barFilled": "█", "barEmpty": "░", "barWidth": 8,
     "symbolOk": "●", "symbolFail": "●", "symbolReview": "●", "symbolIdle": "○"
   },
-  "theme": { "background": "#141414", "running": "#5aa9f0", "ok": "#8cc152", "fail": "#ed5d5c", "review": "#e3a43a" }
+  "theme": { "background": "#141414", "running": "#5aa9f0", "ok": "#8cc152", "fail": "#ed5d5c", "review": "#e3a43a", "user": "#c39bd3", "time": "#6cc4b8" }
 }
 ```
 

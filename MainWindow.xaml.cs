@@ -385,14 +385,29 @@ string BarText(double p, int w)
             string? elapsed = seg.Item.Type is "pr" or "branch"
                 ? (seg.Item.Type == "pr" ? st.Finished : st.Started) is { } t ? StatusSource.Ago(t) : null
                 : st.Started is { } a ? StatusSource.Span((st.Kind == Kind.Running ? now : st.Finished ?? now) - a) : null;
-            int at = elapsed is null ? -1 : timing.LastIndexOf(elapsed, StringComparison.Ordinal);
-            if (at < 0) Add("\n" + timing);
-            else
+            // Highlights: who started it and when in their own colours; the elapsed time bold in the status colour.
+            var marks = new List<(int At, string Text, Brush Brush, bool Bold)>();
+            void Mark(string? text, Brush brush, bool bold, bool last = false)
             {
-                Add("\n" + timing[..at]);
-                Add(elapsed!, true);
-                Add(timing[(at + elapsed!.Length)..]);
+                if (string.IsNullOrEmpty(text)) return;
+                int i = last ? timing.LastIndexOf(text, StringComparison.Ordinal) : timing.IndexOf(text, StringComparison.Ordinal);
+                if (i >= 0 && !marks.Any(m => i < m.At + m.Text.Length && m.At < i + text.Length))
+                    marks.Add((i, text, brush, bold));
             }
+            Mark(elapsed, color, true, last: true);
+            Mark(st.By, new SolidColorBrush(Col(_cfg.Theme.User)), false);
+            Mark(st.Started is { } s1 ? StatusSource.Clock(s1) : null, new SolidColorBrush(Col(_cfg.Theme.Time)), false);
+
+            Add("\n");
+            int pos = 0;
+            foreach (var m in marks.OrderBy(m => m.At))
+            {
+                if (m.At > pos) Add(timing[pos..m.At]);
+                Tip.Inlines.Add(new System.Windows.Documents.Run(m.Text)
+                    { Foreground = m.Brush, FontWeight = m.Bold ? FontWeights.Bold : FontWeights.Normal });
+                pos = m.At + m.Text.Length;
+            }
+            if (pos < timing.Length) Add(timing[pos..]);
         }
         var click = st.ClickHint.Contains("right-click") ? st.ClickHint : st.ClickHint + "  ·  right-click for more";
         Add($"\nclick: {click}");

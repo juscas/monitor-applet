@@ -315,7 +315,10 @@ public partial class MainWindow : Window
                 Kind.Error => y.SymbolError,
                 _ => y.SymbolIdle,
             };
-            s.Symbol.FontWeight = counted ? FontWeights.ExtraBold : _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal;
+            s.Symbol.FontWeight = counted ? FontWeights.Bold : _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal;
+            s.Symbol.FontFamily = counted ? new FontFamily(_cfg.Style.CountFont) : _font;
+            s.Symbol.FontStretch = counted ? FontStretches.Condensed : FontStretches.Normal;
+            s.Symbol.FontSize = counted ? _cfg.Style.FontSize + 1 : _cfg.Style.FontSize;
             s.Symbol.Foreground = brush;
             // The cell is one glyph wide; let it grow for a two-digit count.
             if (s.Symbol.Parent is Grid cell)

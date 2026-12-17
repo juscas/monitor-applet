@@ -318,7 +318,9 @@ public partial class MainWindow : Window
             s.Symbol.FontWeight = counted ? FontWeights.Bold : _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal;
             s.Symbol.FontFamily = counted ? new FontFamily(_cfg.Style.CountFont) : _font;
             s.Symbol.FontStretch = counted ? FontStretches.Condensed : FontStretches.Normal;
-            s.Symbol.FontSize = counted ? _cfg.Style.FontSize + 1 : _cfg.Style.FontSize;
+            // Short as well as narrow: two points under the bar's size, centred on the tags.
+            s.Symbol.FontSize = counted ? Math.Max(8, _cfg.Style.FontSize - 2) : _cfg.Style.FontSize;
+            s.Symbol.VerticalAlignment = counted ? VerticalAlignment.Center : VerticalAlignment.Stretch;
             s.Symbol.Foreground = brush;
             // The cell is one glyph wide; let it grow for a two-digit count.
             if (s.Symbol.Parent is Grid cell)

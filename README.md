@@ -1,0 +1,75 @@
+# Monitor applet
+
+A one-line, terminal-style status bar for Windows that stays on top of other windows. It watches up to 10 GitHub things at once:
+workflow builds, pull requests, and your review queue.
+
+```
+> ◝mb ●pr ●go ●814 ●349 ●rv
+```
+
+- **Collapsed:** a symbol and a 3-character tag per status. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs).
+- **Hover a status:** it expands inline (name, `█░` progress, %) and a hint line shows details and what clicking does.
+- **Click:** opens the run or PR in your browser.
+- **Right-click:** add a status, rerun failed jobs, refresh, change a tag, remove, open or reload the config, or exit.
+- **Drag** it anywhere. It snaps to screen edges and expands away from the nearest edge.
+- A status flashes when its state changes, for example from running to passed.
+
+## Requirements
+
+- Windows, with the .NET 8 desktop runtime
+- [GitHub CLI](https://cli.github.com/), logged in (`gh auth login`). All GitHub access goes through `gh`, so the applet needs no token of its own.
+
+## Run
+
+```powershell
+dotnet build -c Release
+.\bin\Release\net8.0-windows\MonitorApplet.exe
+```
+
+To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
+
+## Adding statuses
+
+Right-click the bar and choose **Add status…**, then paste any of these:
+
+| Paste | Watches |
+| --- | --- |
+| `https://github.com/owner/repo/pull/123` or `owner/repo#123` | A PR: review requested, approved, changes requested, checks failing, merged |
+| `https://github.com/owner/repo/actions/workflows/build.yml` | The latest run of that workflow, on any branch |
+| `…/actions/workflows/build.yml?query=branch%3Amain` | The latest run on `main` |
+| `https://github.com/owner/repo/actions/runs/123456` | That run's workflow and branch, from then on |
+| `reviews` | PRs waiting on your review |
+
+## Config
+
+`%APPDATA%\MonitorApplet\config.json`. Edit it, then right-click the bar and choose **Reload config**. You can pass `--config <path>` to use a different file.
+
+```jsonc
+{
+  "items": [
+    { "type": "workflow", "repo": "owner/repo", "workflow": "unity-build.yml", "branch": "main", "tag": "ub" },
+    { "type": "pr", "repo": "owner/repo", "number": 418 },
+    { "type": "reviews" }
+  ],
+  "maxItems": 10,
+  "pollSeconds": 30,        // idle statuses
+  "activePollSeconds": 10,  // running builds
+  "style": {
+    "font": "Courier New, Segoe UI Symbol",
+    "fontSize": 13,
+    "spinnerFrames": ["◜", "◠", "◝", "◞", "◡", "◟"],
+    "spinnerOutline": 1.2,
+    "spinnerIntervalMs": 110,
+    "barFilled": "█", "barEmpty": "░", "barWidth": 8,
+    "symbolOk": "●", "symbolFail": "●", "symbolReview": "●", "symbolIdle": "○"
+  },
+  "theme": { "background": "#141414", "running": "#5aa9f0", "ok": "#8cc152", "fail": "#ed5d5c", "review": "#e3a43a" }
+}
+```
+
+Other spinners to try in `spinnerFrames`:
+
+- braille wide square with a trail: `["⡇⠀","⠏⠀","⠋⠁","⠉⠉","⠈⠙","⠀⠹","⠀⢸","⠀⣰","⢀⣠","⣀⣀","⣄⡀","⣆⠀"]`. Set `spinnerOutline` to 0 for braille.
+- classic: `["|","/","-","\\"]`
+
+Errors that would otherwise crash the app are written to `errors.log` next to the config.

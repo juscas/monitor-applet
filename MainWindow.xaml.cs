@@ -377,7 +377,10 @@ public partial class MainWindow : Window
             if (counted)
             {
                 SetBadge(s.Badge, s.BadgeInk, st.Count > 99 ? "99+" : st.Count!.Value.ToString(), _cfg.Style.CountFont, inCell: true);
-                s.Badge.Background = brush;
+                // Merges on a watched branch stand out: white on red. Other counts are dark on the status colour.
+                bool branch = s.Item.Type == "branch";
+                s.Badge.Background = branch ? new SolidColorBrush(KindColor(Kind.Fail)) : brush;
+                s.BadgeInk.Fill = branch ? Brushes.White : new SolidColorBrush(Col(_cfg.Theme.Background));
             }
             s.Symbol.Text = st.Kind switch
             {

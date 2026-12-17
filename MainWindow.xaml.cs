@@ -20,6 +20,7 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public ItemStatus Status = status;
     public DateTime NextPoll = DateTime.MinValue;
     public bool Busy, Hovered;
+    public DispatcherTimer? LeaveTimer;
     public Border Root = null!;
     public ShapePath Spinner = null!;
     public TextBlock Symbol = null!;
@@ -44,8 +45,11 @@ public partial class MainWindow : Window
     Brush _dim = null!, _fg = null!, _hover = null!;
     Color _cRun, _cOk, _cFail, _cRev, _cDim;
     TextBlock? _prompt;
-    bool _anchorRight, _anchorBottom, _dragging, _promptHovered;
-    double _anchorX, _anchorY;
+    // The window keeps one fixed size with room for any expansion; the bar sits in the
+    // corner nearest the screen edge and expands into transparent (click-through) space.
+    // Resizing or moving the window on hover is what made it open and close in a loop.
+    bool _anchorRight, _anchorBottom, _promptHovered;
+    double _anchorX, _anchorY, _cw, _ch;
     string? _notice;
     DispatcherTimer? _noticeTimer;
 
@@ -59,10 +63,10 @@ public partial class MainWindow : Window
 
         ApplyStyle();
         Rebuild();
+        PlaceInitially();
 
         Root.MouseLeftButtonDown += OnLeftDown;
         Root.MouseRightButtonUp += OnRightUp;
-        SizeChanged += (_, _) => KeepAnchored();
         Loaded += OnLoaded;
 
         _spin.Tick += (_, _) => SpinTick();
@@ -154,6 +158,34 @@ public partial class MainWindow : Window
             Bar.Children.Add(Text("right-click to add", _dim));
 
         UpdateTip();
+        Relayout();
+    }
+
+    /// <summary>Measures the collapsed bar and sizes the window to fit the bar plus the widest expansion and the hint line.</summary>
+    void Relayout()
+    {
+        var tipText = Tip.Text;
+        var tipVis = TipRow.Visibility;
+
+        TipRow.Visibility = Visibility.Collapsed;
+        Root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _cw = Math.Ceiling(Root.DesiredSize.Width);
+        _ch = Math.Ceiling(Root.DesiredSize.Height);
+
+        // Measure the hint line on its own: re-measuring Root before the window is shown returns the cached size.
+        Tip.Text = "M";
+        Tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var withTip = _ch + Math.Ceiling(Tip.DesiredSize.Height) + 1;
+
+        Tip.Text = tipText;
+        TipRow.Visibility = tipVis;
+
+        // Room for the widest expansion: " " + name(26) + " " + bar + " " + word(~12).
+        var expandChars = 42 + Math.Max(1, _cfg.Style.BarWidth);
+        Width = _cw + Math.Ceiling(_charW * expandChars);
+        Height = withTip + 2;
+        Tip.MaxWidth = Width - 18;
+        Place();
     }
 
     Segment MakeSegment(WatchItem item, ItemStatus status)
@@ -195,8 +227,21 @@ public partial class MainWindow : Window
             Tag = s,
             Cursor = Cursors.Hand,
         };
-        s.Root.MouseEnter += (_, _) => SetHover(s, true);
-        s.Root.MouseLeave += (_, _) => SetHover(s, false);
+        s.Root.MouseEnter += (_, _) =>
+        {
+            s.LeaveTimer?.Stop();
+            foreach (var other in _segs)
+                if (other != s && other.Hovered) { other.LeaveTimer?.Stop(); SetHover(other, false); }
+            if (!s.Hovered) SetHover(s, true);
+        };
+        s.Root.MouseLeave += (_, _) =>
+        {
+            // A short grace period so a brief slip off the edge doesn't collapse it.
+            s.LeaveTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(150), DispatcherPriority.Normal,
+                (_, _) => { s.LeaveTimer!.Stop(); SetHover(s, false); }, Dispatcher) { IsEnabled = false };
+            s.LeaveTimer.Stop();
+            s.LeaveTimer.Start();
+        };
         return s;
     }
 
@@ -251,12 +296,12 @@ public partial class MainWindow : Window
             int w = Math.Max(1, _cfg.Style.BarWidth);
             int n = (int)Math.Round(Math.Clamp(p, 0, 1) * w);
             var bar = string.Concat(Enumerable.Repeat(_cfg.Style.BarFilled, n)) + string.Concat(Enumerable.Repeat(_cfg.Style.BarEmpty, w - n));
-            return $" {Fit(st.Name, 16)} {bar} {st.Word}";
+            return $" {Fit(st.Name, 26)} {bar} {st.Word}";
         }
-        return $" {Fit(st.Name, 22)} {st.Word}";
+        return $" {Fit(st.Name, 26 + Math.Max(1, _cfg.Style.BarWidth) + 1, pad: false)} {st.Word}";
     }
 
-    static string Fit(string s, int n) => s.Length > n ? s[..(n - 1)] + "…" : s.PadRight(n);
+    static string Fit(string s, int n, bool pad = true) => s.Length > n ? s[..(n - 1)] + "…" : pad ? s.PadRight(n) : s;
 
     double DetailWidth(Segment s)
     {
@@ -375,14 +420,12 @@ public partial class MainWindow : Window
     {
         var seg = SegmentFrom(e.OriginalSource);
         double x0 = Left, y0 = Top;
-        _dragging = true;
         try { DragMove(); } catch (InvalidOperationException) { }
-        _dragging = false;
 
         if (Math.Abs(Left - x0) > 2 || Math.Abs(Top - y0) > 2)
         {
-            Snap();
-            UpdateAnchors();
+            SetAnchors(Snap(BarRect()));
+            Place();
             SavePosition();
         }
         else if (seg is not null)
@@ -446,7 +489,7 @@ public partial class MainWindow : Window
         string? error = null;
         while (true)
         {
-            var dlg = new InputDialog("Add status", [(ItemParser.Help, link), ("Tag, up to 3 characters (optional)", tag)], error);
+            var dlg = new InputDialog("Add status", [(ItemParser.Help, link), ("Tag, up to 3 characters (optional)", tag)], _cfg.Theme, _cfg.Style, error);
             if (dlg.ShowDialog() != true) return;
             (link, tag) = (dlg.Values[0], dlg.Values[1]);
             try
@@ -467,7 +510,7 @@ public partial class MainWindow : Window
 
     void EditTag(Segment s)
     {
-        var dlg = new InputDialog("Change tag", [("Tag, up to 3 characters (empty for automatic)", s.Item.Tag ?? "")]);
+        var dlg = new InputDialog("Change tag", [("Tag, up to 3 characters (empty for automatic)", s.Item.Tag ?? "")], _cfg.Theme, _cfg.Style);
         if (dlg.ShowDialog() != true) return;
         var v = dlg.Values[0];
         s.Item.Tag = v.Length == 0 ? null : v.Length > 3 ? v[..3] : v;
@@ -518,22 +561,29 @@ public partial class MainWindow : Window
 
     // ---------- position ----------
 
-    void OnLoaded(object? sender, RoutedEventArgs e)
+    void PlaceInitially()
     {
         var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        Rect bar;
         if (_cfg.Left is double l && _cfg.Top is double t && vs.Contains(new Point(l + 4, t + 4)))
         {
-            Left = l;
-            Top = t;
+            bar = new Rect(l, t, _cw, _ch);
         }
         else
         {
             var wa = SystemParameters.WorkArea;
-            Left = wa.Right - ActualWidth - 16;
-            Top = wa.Bottom - ActualHeight - 8;
+            bar = new Rect(wa.Right - _cw - 16, wa.Bottom - _ch - 8, _cw, _ch);
         }
-        UpdateAnchors();
+        SetAnchors(bar);
+        Place();
+    }
+
+    void OnLoaded(object? sender, RoutedEventArgs e)
+    {
+        // Now there's a window handle, decide the anchors against the monitor it's really on.
+        SetAnchors(BarRect());
+        Place();
 
         _spin.Start();
         _poll.Start();
@@ -561,44 +611,57 @@ public partial class MainWindow : Window
             (r.Right - r.Left) / dpi.DpiScaleX, (r.Bottom - r.Top) / dpi.DpiScaleY);
     }
 
-    void Snap()
+    /// <summary>Where the collapsed bar is on screen, whichever corner of the window it sits in.</summary>
+    Rect BarRect() => new(
+        _anchorRight ? Left + Width - _cw : Left,
+        _anchorBottom ? Top + Height - _ch : Top,
+        _cw, _ch);
+
+    Rect Snap(Rect r)
     {
         const double th = 20;
         var wa = WorkArea();
-        if (Math.Abs(Left - wa.Left) < th) Left = wa.Left;
-        else if (Math.Abs(wa.Right - (Left + ActualWidth)) < th) Left = wa.Right - ActualWidth;
-        if (Math.Abs(Top - wa.Top) < th) Top = wa.Top;
-        else if (Math.Abs(wa.Bottom - (Top + ActualHeight)) < th) Top = wa.Bottom - ActualHeight;
+        if (Math.Abs(r.Left - wa.Left) < th) r.X = wa.Left;
+        else if (Math.Abs(wa.Right - r.Right) < th) r.X = wa.Right - r.Width;
+        if (Math.Abs(r.Top - wa.Top) < th) r.Y = wa.Top;
+        else if (Math.Abs(wa.Bottom - r.Bottom) < th) r.Y = wa.Bottom - r.Height;
+        return r;
     }
 
     /// <summary>
-    /// Grows away from the nearest screen edge: on the right half the right edge stays put,
+    /// Expands away from the nearest screen edge: on the right half the bar's right edge stays put,
     /// on the bottom half the bar stays put and the hint line opens above it.
     /// </summary>
-    void UpdateAnchors()
+    void SetAnchors(Rect bar)
     {
         var wa = WorkArea();
-        _anchorRight = Left + ActualWidth / 2 > wa.Left + wa.Width / 2;
-        _anchorBottom = Top + ActualHeight / 2 > wa.Top + wa.Height / 2;
-        _anchorX = _anchorRight ? Left + ActualWidth : Left;
-        _anchorY = _anchorBottom ? Top + ActualHeight : Top;
+        _anchorRight = bar.Left + bar.Width / 2 > wa.Left + wa.Width / 2;
+        _anchorBottom = bar.Top + bar.Height / 2 > wa.Top + wa.Height / 2;
+        _anchorX = _anchorRight ? bar.Right : bar.Left;
+        _anchorY = _anchorBottom ? bar.Bottom : bar.Top;
 
+        Root.HorizontalAlignment = _anchorRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        Root.VerticalAlignment = _anchorBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        // The hint line may be wider than the bar; keep the bar pinned to the anchored side so it never moves.
+        var side = _anchorRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        Bar.HorizontalAlignment = side;
+        Tip.HorizontalAlignment = side;
         Grid.SetRow(Bar, _anchorBottom ? 1 : 0);
         Grid.SetRow(TipRow, _anchorBottom ? 0 : 1);
         TipBorder.BorderThickness = _anchorBottom ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
     }
 
-    void KeepAnchored()
+    void Place()
     {
-        if (_dragging || !IsLoaded) return;
-        if (_anchorRight) Left = _anchorX - ActualWidth;
-        if (_anchorBottom) Top = _anchorY - ActualHeight;
+        Left = _anchorRight ? _anchorX - Width : _anchorX;
+        Top = _anchorBottom ? _anchorY - Height : _anchorY;
     }
 
     void SavePosition()
     {
-        _cfg.Left = Left;
-        _cfg.Top = Top;
+        var r = BarRect();
+        _cfg.Left = r.Left;
+        _cfg.Top = r.Top;
         Save();
     }
 
@@ -618,12 +681,16 @@ public partial class MainWindow : Window
         UpdateLayout();
 
         const double scale = 2;
-        var w = (int)Math.Ceiling(Root.ActualWidth * scale);
-        var h = (int)Math.Ceiling(Root.ActualHeight * scale);
-        var rtb = new RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        // Root is drawn at its offset inside the (larger) window, so render window-sized and crop to it.
+        var rtb = new RenderTargetBitmap((int)Math.Ceiling(ActualWidth * scale), (int)Math.Ceiling(ActualHeight * scale),
+            96 * scale, 96 * scale, PixelFormats.Pbgra32);
         rtb.Render(Root);
+        var at = Root.TranslatePoint(new Point(0, 0), this);
+        var crop = new Int32Rect((int)(at.X * scale), (int)(at.Y * scale),
+            Math.Min((int)Math.Ceiling(Root.ActualWidth * scale), rtb.PixelWidth - (int)(at.X * scale)),
+            Math.Min((int)Math.Ceiling(Root.ActualHeight * scale), rtb.PixelHeight - (int)(at.Y * scale)));
         var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(rtb));
+        enc.Frames.Add(BitmapFrame.Create(new CroppedBitmap(rtb, crop)));
         using (var fs = File.Create(_snapshotPath!)) enc.Save(fs);
         Close();
     }

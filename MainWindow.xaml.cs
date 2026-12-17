@@ -1247,7 +1247,7 @@ string BarText(double p, int w)
                 Flash(_segs[picks[0]]);
                 UpdateLayout();
                 var sw = Stopwatch.StartNew();
-                var stem = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_snapshotPath!)!, System.IO.Path.GetFileNameWithoutExtension(_snapshotPath));
+                var stem = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_snapshotPath!)!, System.IO.Path.GetFileNameWithoutExtension(_snapshotPath)!);
                 while (sw.ElapsedMilliseconds < 4300)
                 {
                     await Task.Delay(30);

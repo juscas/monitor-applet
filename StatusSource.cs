@@ -6,7 +6,7 @@ namespace MonitorApplet;
 /// <summary>Where a running build is: job and step names, steps done of total, that job's progress, job n of m.</summary>
 public sealed record Stage(string JobName, string? StepName, int StepsDone, int Steps, double Progress, int Job, int Jobs);
 
-public enum Kind { Loading, Running, Ok, Fail, Review, Idle, Error }
+public enum Kind { Loading, Running, Ok, Fail, Review, Idle, Error, Merged }
 
 public sealed record ItemStatus(
     Kind Kind,
@@ -273,7 +273,7 @@ public static class StatusSource
             new ItemStatus(k, name, word, detail, url, hint) { Started = Date(r, "createdAt"), Finished = Date(r, "updatedAt"),
               By = r.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object ? Str(au, "login") : null };
 
-        if (state == "MERGED") return Pr(Kind.Ok, "merged", "open PR");
+        if (state == "MERGED") return Pr(Kind.Merged, "merged", "open PR");
         if (state == "CLOSED") return Pr(Kind.Idle, "closed", "open PR");
         if (draft) return Pr(Kind.Idle, "draft", "open PR");
         if (failing > 0) return Pr(Kind.Fail, "checks", "open PR checks");

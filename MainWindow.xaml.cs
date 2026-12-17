@@ -59,7 +59,7 @@ public partial class MainWindow : Window
     Typeface _typeface = null!;
     double _charW, _cellW, _cellH;
     Brush _dim = null!, _fg = null!, _hover = null!;
-    Color _cRun, _cOk, _cFail, _cRev, _cDim;
+    Color _cRun, _cOk, _cFail, _cRev, _cDim, _cMerged;
     TextBlock? _prompt;
     // The window keeps one fixed size with room for any expansion; the bar sits in the
     // corner nearest the screen edge and expands into transparent (click-through) space.
@@ -108,7 +108,7 @@ public partial class MainWindow : Window
         _dim = Brush(t.Dim);
         _hover = Brush(t.Hover);
         _failBrush = Brush(t.Fail);
-        _cRun = Col(t.Running); _cOk = Col(t.Ok); _cFail = Col(t.Fail); _cRev = Col(t.Review); _cDim = Col(t.Dim);
+        _cRun = Col(t.Running); _cOk = Col(t.Ok); _cFail = Col(t.Fail); _cRev = Col(t.Review); _cDim = Col(t.Dim); _cMerged = Col(t.Merged);
 
         Root.Background = Brush(t.Background);
         Root.BorderBrush = Brush(t.Border);
@@ -378,6 +378,7 @@ public partial class MainWindow : Window
     {
         Kind.Running => _cRun,
         Kind.Ok => _cOk,
+        Kind.Merged => _cMerged,
         Kind.Fail or Kind.Error => _cFail,
         Kind.Review => _cRev,
         _ => _cDim,
@@ -419,7 +420,7 @@ public partial class MainWindow : Window
             }
             s.Symbol.Text = st.Kind switch
             {
-                Kind.Ok => y.SymbolOk,
+                Kind.Ok or Kind.Merged => y.SymbolOk,
                 Kind.Fail => y.SymbolFail,
                 Kind.Review => y.SymbolReview,
                 Kind.Error => y.SymbolError,

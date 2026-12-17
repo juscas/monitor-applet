@@ -58,6 +58,9 @@ public sealed class ThemeConfig
     public string Fail { get; set; } = "#ed5d5c";
     public string Review { get; set; } = "#e3a43a";
 
+    /// <summary>A merged PR, in GitHub's merged purple.</summary>
+    public string Merged { get; set; } = "#a371f7";
+
     /// <summary>Who started a run or opened a PR, in the info box.</summary>
     public string User { get; set; } = "#c39bd3";
 

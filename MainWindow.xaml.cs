@@ -648,24 +648,30 @@ string BarText(double p, int w)
         hop.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Beat.TotalSeconds)));
         s.Hop.BeginAnimation(TranslateTransform.YProperty, hop);
 
-        // The line spans the tile's content (dot, tag and any detail).
+        // The line starts under the middle of the dot (or badge) and runs to the end of the tile's content.
         s.Row.UpdateLayout();
         double w = Math.Max(s.Row.ActualWidth, s.Row.DesiredSize.Width);
+        double x0 = Math.Round(SweepStart(s));
         var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
         var width = new DoubleAnimationUsingKeyFrames { Duration = Beat, RepeatBehavior = RepeatBehavior.Forever };
         width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(0)));
         width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Land)));
-        width.KeyFrames.Add(new EasingDoubleKeyFrame(w, At(Grown), ease));
+        width.KeyFrames.Add(new EasingDoubleKeyFrame(w - x0, At(Grown), ease));
         width.KeyFrames.Add(new EasingDoubleKeyFrame(0, At(Gone), ease));
         width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Beat.TotalSeconds)));
         var left = new ThicknessAnimationUsingKeyFrames { Duration = Beat, RepeatBehavior = RepeatBehavior.Forever };
-        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(0)));
-        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(Grown)));
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(x0, 0, 0, -1), At(0)));
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(x0, 0, 0, -1), At(Grown)));
         left.KeyFrames.Add(new EasingThicknessKeyFrame(new Thickness(w, 0, 0, -1), At(Gone), ease));
-        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(Beat.TotalSeconds)));
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(x0, 0, 0, -1), At(Beat.TotalSeconds)));
         s.Sweep.BeginAnimation(WidthProperty, width);
         s.Sweep.BeginAnimation(MarginProperty, left);
     }
+
+    /// <summary>Where the middle of the tile's dot or count badge is, across the tile.</summary>
+    double SweepStart(Segment s) => s.Badge.Visibility == Visibility.Visible
+        ? s.Badge.Margin.Left + s.Badge.Width / 2
+        : _dotCenter.X;
 
     void StopJustNow(Segment s)
     {
@@ -1219,13 +1225,14 @@ string BarText(double p, int w)
                     s.FreshUntil = DateTime.MaxValue;
                     s.Sweep.Fill = new SolidColorBrush(KindColor(s.Status.Kind));
                     s.Row.UpdateLayout();
-                    double w = s.Row.ActualWidth;
+                    double x0 = Math.Round(SweepStart(s)), w = s.Row.ActualWidth - x0;
+                    s.Sweep.Margin = new Thickness(x0, 0, 0, -1);
                     switch (i % 4)
                     {
                         case 0: s.Hop.Y = -5; break;
                         case 1: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w * 0.5; break;
                         case 2: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w; break;
-                        case 3: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w * 0.4; s.Sweep.Margin = new Thickness(w * 0.6, 0, 0, -1); break;
+                        case 3: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w * 0.4; s.Sweep.Margin = new Thickness(x0 + w * 0.6, 0, 0, -1); break;
                     }
                 }
                 await Task.Delay(200);

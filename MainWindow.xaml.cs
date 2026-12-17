@@ -173,15 +173,16 @@ public partial class MainWindow : Window
         _ch = Math.Ceiling(Root.DesiredSize.Height);
 
         // Measure the hint line on its own: re-measuring Root before the window is shown returns the cached size.
-        Tip.Text = "M";
+        // The hint is two lines: details and timing, then what a click does.
+        Tip.Text = "M\nM";
         Tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var withTip = _ch + Math.Ceiling(Tip.DesiredSize.Height) + 1;
 
         Tip.Text = tipText;
         TipRow.Visibility = tipVis;
 
-        // Room for the widest expansion: " " + name(26) + " " + bar + " " + word(~12).
-        var expandChars = 42 + Math.Max(1, _cfg.Style.BarWidth);
+        // Room for the widest expansion: " " + name(26) + " " + bar + " " + word(~12) + " " + elapsed(6).
+        var expandChars = 49 + Math.Max(1, _cfg.Style.BarWidth);
         Width = _cw + Math.Ceiling(_charW * expandChars);
         Height = withTip + 2;
         Tip.MaxWidth = Width - 18;
@@ -205,8 +206,7 @@ public partial class MainWindow : Window
         cell.Children.Add(s.Symbol);
 
         var tag = Text(StatusSource.DefaultTag(item), _dim);
-        tag.Width = Math.Ceiling(_charW * 3);
-        tag.Margin = new Thickness(3, 0, 0, 0);
+        tag.Margin = new Thickness(3, 0, 2, 0);
 
         s.Detail = Text("", _fg);
         s.Detail.TextWrapping = TextWrapping.NoWrap;
@@ -283,22 +283,27 @@ public partial class MainWindow : Window
             };
             s.Symbol.Foreground = brush;
         }
-        s.Detail.Text = DetailText(st);
+        s.Detail.Text = DetailText(s);
         s.Detail.Foreground = brush;
         if (s.Hovered) AnimateDetail(s, DetailWidth(s));
         UpdateTip();
     }
 
-    string DetailText(ItemStatus st)
+    string DetailText(Segment seg)
     {
+        var st = seg.Status;
         if (st.Kind == Kind.Running && st.Progress is double p)
         {
             int w = Math.Max(1, _cfg.Style.BarWidth);
             int n = (int)Math.Round(Math.Clamp(p, 0, 1) * w);
             var bar = string.Concat(Enumerable.Repeat(_cfg.Style.BarFilled, n)) + string.Concat(Enumerable.Repeat(_cfg.Style.BarEmpty, w - n));
-            return $" {Fit(st.Name, 26)} {bar} {st.Word}";
+            // Elapsed is padded so the width doesn't change as it ticks.
+            var elapsed = st.Started is { } s0 ? " " + StatusSource.Span(DateTimeOffset.UtcNow - s0).PadLeft(6) : "";
+            return $" {Fit(st.Name, 26)} {bar} {st.Word}{elapsed}";
         }
-        return $" {Fit(st.Name, 26 + Math.Max(1, _cfg.Style.BarWidth) + 1, pad: false)} {st.Word}";
+        var took = st.Started is { } s && st.Finished is { } f && st.Kind != Kind.Loading && seg.Item.Type != "pr"
+            ? " " + StatusSource.Span(f - s) : "";
+        return $" {Fit(st.Name, 26 + Math.Max(1, _cfg.Style.BarWidth) + 1, pad: false)} {st.Word}{took}";
     }
 
     static string Fit(string s, int n, bool pad = true) => s.Length > n ? s[..(n - 1)] + "…" : pad ? s.PadRight(n) : s;
@@ -328,7 +333,10 @@ public partial class MainWindow : Window
         string? text = _notice;
         var hovered = _segs.FirstOrDefault(x => x.Hovered);
         if (text is null && hovered is not null)
-            text = $"{hovered.Status.Detail}  ·  click: {hovered.Status.ClickHint}";
+        {
+            var timing = StatusSource.Timing(hovered.Item, hovered.Status);
+            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}";
+        }
         if (text is null && _promptHovered)
             text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  right-click to add or remove  ·  every {_cfg.PollSeconds}s";
         Tip.Text = text ?? "";
@@ -374,8 +382,13 @@ public partial class MainWindow : Window
     {
         var now = DateTime.UtcNow;
         foreach (var s in _segs)
+        {
             if (!s.Busy && now >= s.NextPoll)
                 _ = PollAsync(s);
+            else if (s.Status.Kind == Kind.Running)
+                Paint(s); // elapsed time ticks every second
+        }
+        if (_segs.Any(x => x.Hovered)) UpdateTip();
     }
 
     async Task PollAsync(Segment s)
@@ -489,7 +502,7 @@ public partial class MainWindow : Window
         string? error = null;
         while (true)
         {
-            var dlg = new InputDialog("Add status", [(ItemParser.Help, link), ("Tag, up to 3 characters (optional)", tag)], _cfg.Theme, _cfg.Style, error);
+            var dlg = new InputDialog("Add status", [(ItemParser.Help, link), ("Tag (optional; PRs use their number)", tag)], _cfg.Theme, _cfg.Style, error);
             if (dlg.ShowDialog() != true) return;
             (link, tag) = (dlg.Values[0], dlg.Values[1]);
             try
@@ -510,10 +523,10 @@ public partial class MainWindow : Window
 
     void EditTag(Segment s)
     {
-        var dlg = new InputDialog("Change tag", [("Tag, up to 3 characters (empty for automatic)", s.Item.Tag ?? "")], _cfg.Theme, _cfg.Style);
+        var dlg = new InputDialog("Change tag", [("Tag (leave empty for automatic)", s.Item.Tag ?? "")], _cfg.Theme, _cfg.Style);
         if (dlg.ShowDialog() != true) return;
         var v = dlg.Values[0];
-        s.Item.Tag = v.Length == 0 ? null : v.Length > 3 ? v[..3] : v;
+        s.Item.Tag = v.Length == 0 ? null : v;
         Save();
         Rebuild();
     }

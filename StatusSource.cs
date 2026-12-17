@@ -14,6 +14,12 @@ public sealed record ItemStatus(
     double? Progress = null,
     long? RunId = null)
 {
+    /// <summary>When the run started, or when the PR was opened.</summary>
+    public DateTimeOffset? Started { get; init; }
+
+    /// <summary>When the run finished, or when the PR was last updated.</summary>
+    public DateTimeOffset? Finished { get; init; }
+
     public static ItemStatus Loading(string name) => new(Kind.Loading, name, "...", "loading", null, "wait for the first update");
 }
 
@@ -38,12 +44,11 @@ public static class StatusSource
 
     public static string DefaultTag(WatchItem it)
     {
-        if (!string.IsNullOrWhiteSpace(it.Tag)) return it.Tag.Length > 3 ? it.Tag[..3] : it.Tag;
+        if (!string.IsNullOrWhiteSpace(it.Tag)) return it.Tag.Trim();
         switch (it.Type)
         {
             case "pr":
-                var n = it.Number?.ToString() ?? "pr";
-                return n.Length > 3 ? n[^3..] : n;
+                return it.Number?.ToString() ?? "pr";
             case "reviews":
                 return "rv";
             default:
@@ -74,22 +79,23 @@ public static class StatusSource
         var started = Date(r, "run_started_at");
         var updated = Date(r, "updated_at");
 
+        // Timing (started, running for, took, finished) is added by the bar so it can tick every second.
         if (status != "completed")
         {
             using var jd = await Gh.JsonAsync("api", $"repos/{it.Repo}/actions/runs/{id}/jobs?per_page=100");
             var (progress, step) = JobProgress(jd.RootElement.GetProperty("jobs"));
             bool queued = progress <= 0 && status is "queued" or "waiting" or "requested" or "pending";
             var word = queued ? "queued" : $"{(int)(progress * 100),3}%";
-            var elapsed = started is null ? "" : " · " + Span(DateTimeOffset.UtcNow - started.Value);
-            return new(Kind.Running, name, word, $"#{num} · {Trunc(step ?? (queued ? "queued" : "running"), 40)}{elapsed}", url, $"open run #{num}", progress, id);
+            return new ItemStatus(Kind.Running, name, word, $"#{num} · {Trunc(step ?? (queued ? "queued" : "running"), 40)}", url, $"open run #{num}", progress, id)
+            { Started = started };
         }
 
-        var ago = Ago(updated);
-        var took = started is not null && updated is not null ? Span(updated.Value - started.Value) : "";
+        ItemStatus done;
         switch (concl)
         {
             case "success":
-                return new(Kind.Ok, name, "passed", $"#{num} passed in {took} · {ago}", url, $"open run #{num}", 1, id);
+                done = new(Kind.Ok, name, "passed", $"#{num} passed", url, $"open run #{num}", 1, id);
+                break;
             case "failure" or "timed_out" or "startup_failure":
                 string? where = null;
                 try
@@ -99,13 +105,17 @@ public static class StatusSource
                 }
                 catch { }
                 var at = where is null ? "" : " at " + Trunc(where, 40);
-                return new(Kind.Fail, name, concl == "timed_out" ? "timeout" : "FAILED", $"#{num} failed{at} · {ago}", url,
+                done = new(Kind.Fail, name, concl == "timed_out" ? "timeout" : "FAILED", $"#{num} failed{at}", url,
                     $"open run #{num} · right-click to rerun", null, id);
+                break;
             case "action_required":
-                return new(Kind.Review, name, "approve", $"#{num} waiting for approval · {ago}", url, $"open run #{num} to approve", null, id);
+                done = new(Kind.Review, name, "approve", $"#{num} waiting for approval", url, $"open run #{num} to approve", null, id);
+                break;
             default:
-                return new(Kind.Idle, name, concl ?? "done", $"#{num} {concl} · {ago}", url, $"open run #{num}", null, id);
+                done = new(Kind.Idle, name, concl ?? "done", $"#{num} {concl}", url, $"open run #{num}", null, id);
+                break;
         }
+        return done with { Started = started, Finished = updated };
     }
 
     static (double progress, string? step) JobProgress(JsonElement jobs)
@@ -153,7 +163,7 @@ public static class StatusSource
     static async Task<ItemStatus> PullRequest(WatchItem it)
     {
         using var doc = await Gh.JsonAsync("pr", "view", it.Number.ToString()!, "-R", it.Repo!,
-            "--json", "number,title,state,isDraft,reviewDecision,url,statusCheckRollup");
+            "--json", "number,title,state,isDraft,reviewDecision,url,statusCheckRollup,createdAt,updatedAt");
         var r = doc.RootElement;
         var title = Str(r, "title") ?? "";
         var url = Str(r, "url");
@@ -188,14 +198,37 @@ public static class StatusSource
         var decision = Str(r, "reviewDecision");
         bool draft = r.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True;
 
-        if (state == "MERGED") return new(Kind.Ok, name, "merged", detail, url, "open PR");
-        if (state == "CLOSED") return new(Kind.Idle, name, "closed", detail, url, "open PR");
-        if (draft) return new(Kind.Idle, name, "draft", detail, url, "open PR");
-        if (failing > 0) return new(Kind.Fail, name, "checks", detail, url, "open PR checks");
-        if (decision == "CHANGES_REQUESTED") return new(Kind.Fail, name, "changes", detail, url, "open PR to see requested changes");
-        if (decision == "APPROVED")
-            return new(Kind.Ok, name, "approved", detail, url, pending == 0 ? "open PR (ready to merge)" : "open PR");
-        return new(Kind.Review, name, "review", detail, url, "open PR");
+        ItemStatus Pr(Kind k, string word, string hint) =>
+            new ItemStatus(k, name, word, detail, url, hint) { Started = Date(r, "createdAt"), Finished = Date(r, "updatedAt") };
+
+        if (state == "MERGED") return Pr(Kind.Ok, "merged", "open PR");
+        if (state == "CLOSED") return Pr(Kind.Idle, "closed", "open PR");
+        if (draft) return Pr(Kind.Idle, "draft", "open PR");
+        if (failing > 0) return Pr(Kind.Fail, "checks", "open PR checks");
+        if (decision == "CHANGES_REQUESTED") return Pr(Kind.Fail, "changes", "open PR to see requested changes");
+        if (decision == "APPROVED") return Pr(Kind.Ok, "approved", pending == 0 ? "open PR (ready to merge)" : "open PR");
+        return Pr(Kind.Review, "review", "open PR");
+    }
+
+    /// <summary>The timing part of a status's details, worked out fresh each time so it ticks.</summary>
+    public static string? Timing(WatchItem it, ItemStatus st)
+    {
+        if (st.Started is not { } s) return null;
+        var now = DateTimeOffset.UtcNow;
+        if (it.Type == "pr")
+            return $"opened {Clock(s)}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
+        if (st.Kind == Kind.Running)
+            return $"started {Clock(s)} · running {Span(now - s)}";
+        if (st.Finished is { } f)
+            return $"started {Clock(s)} · took {Span(f - s)} · finished {Ago(f)}";
+        return $"started {Clock(s)}";
+    }
+
+    /// <summary>Local time, with the date when it isn't today.</summary>
+    public static string Clock(DateTimeOffset d)
+    {
+        var local = d.ToLocalTime();
+        return local.Date == DateTime.Today ? local.ToString("HH:mm") : local.ToString("MMM d HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     static async Task<ItemStatus> Reviews(WatchItem it)
@@ -222,13 +255,15 @@ public static class StatusSource
 
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
 
-    static string Span(TimeSpan t)
+    public static string Span(TimeSpan t)
     {
         if (t < TimeSpan.Zero) t = TimeSpan.Zero;
-        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}h{t.Minutes:00}m" : $"{t.Minutes}m{t.Seconds:00}s";
+        return t.TotalDays >= 1 ? $"{(int)t.TotalDays}d{t.Hours:00}h"
+            : t.TotalHours >= 1 ? $"{(int)t.TotalHours}h{t.Minutes:00}m"
+            : $"{t.Minutes}m{t.Seconds:00}s";
     }
 
-    static string Ago(DateTimeOffset? d)
+    public static string Ago(DateTimeOffset? d)
     {
         if (d is null) return "";
         var t = DateTimeOffset.UtcNow - d.Value;

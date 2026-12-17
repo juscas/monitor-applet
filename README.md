@@ -7,8 +7,8 @@ workflow builds, pull requests, and your review queue.
 > ◝mb ●pr ●go ●814 ●349 ●rv
 ```
 
-- **Collapsed:** a symbol and a 3-character tag per status. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs).
-- **Hover a status:** it expands inline (name, `█░` progress, %) and a hint line shows details and what clicking does.
+- **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs).
+- **Hover a status:** it expands inline (name, `█░` progress, %, time running) and a two-line hint shows details, when it started, how long it ran or has been running, and what clicking does. PRs show when they were opened and last updated.
 - **Click:** opens the run or PR in your browser.
 - **Right-click:** add a status, rerun failed jobs, refresh, change a tag, remove, open or reload the config, or exit.
 - **Drag** it anywhere. It snaps to screen edges and expands away from the nearest edge.

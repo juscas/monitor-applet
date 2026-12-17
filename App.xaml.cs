@@ -52,7 +52,7 @@ public partial class App : Application
     {
         var cfg = new AppConfig();
         var dlg = new InputDialog("Add status",
-            [(ItemParser.Help, "https://github.com/owner/repo/pull/418"), ("Tag, up to 3 characters (optional)", "")],
+            [(ItemParser.Help, "https://github.com/owner/repo/pull/418"), ("Tag (optional; PRs use their number)", "")],
             cfg.Theme, cfg.Style, "That isn't a link this can follow.");
         dlg.Show();
         dlg.UpdateLayout();

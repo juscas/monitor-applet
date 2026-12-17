@@ -183,7 +183,7 @@ public partial class MainWindow : Window
 
     static int CategoryRank(WatchItem it) => it.Type switch
     {
-        "workflow" => 0,
+        "workflow" or "run" => 0,
         "pr" => 1,
         "reviews" => 2,
         _ => 3,
@@ -447,7 +447,9 @@ public partial class MainWindow : Window
 
         var prev = s.Status;
         s.Status = st;
-        s.NextPoll = DateTime.UtcNow.AddSeconds(st.Kind == Kind.Running ? _cfg.ActivePollSeconds : _cfg.PollSeconds);
+        // A finished single run rarely changes (only if it is rerun), so check it less often.
+        s.NextPoll = DateTime.UtcNow.AddSeconds(st.Kind == Kind.Running ? _cfg.ActivePollSeconds
+            : s.Item.Type == "run" ? Math.Max(_cfg.PollSeconds, 300) : _cfg.PollSeconds);
         Paint(s);
         if (prev.Kind is not (Kind.Loading or Kind.Error) && prev.Kind != st.Kind)
             Flash(s);
@@ -527,7 +529,7 @@ public partial class MainWindow : Window
             var name = seg.Status.Name.Length > 40 ? seg.Status.Name[..39] + "…" : seg.Status.Name;
             Item("> " + name, null, false);
             Item("open", () => Open(seg), seg.Status.Url is not null);
-            if (seg.Item.Type == "workflow" && seg.Status.Kind == Kind.Fail && seg.Status.RunId is long id)
+            if (seg.Item.Type is "workflow" or "run" && seg.Status.Kind == Kind.Fail && seg.Status.RunId is long id)
                 Item("rerun failed jobs", () => _ = Rerun(seg, id));
             Item("refresh", () => { seg.NextPoll = DateTime.MinValue; });
             Item("rename tag", () => StartRename(seg));
@@ -621,7 +623,9 @@ public partial class MainWindow : Window
             if (_cfg.Items.Any(i => i.Key == item.Key))
             {
                 box.IsReadOnly = false;
-                ShowNotice("that's already on the bar", error: true);
+                ShowNotice(item.Type == "workflow"
+                    ? "that workflow is already on the bar; paste a run link to watch one specific run"
+                    : "that's already on the bar", error: true);
                 FocusInput(box);
                 return;
             }
@@ -853,6 +857,15 @@ public partial class MainWindow : Window
             case { } m when int.TryParse(m, out var i) && i >= 0 && i < _segs.Count:
                 SetHover(_segs[i], true);
                 await Task.Delay(400);
+                break;
+            case { } m when m.StartsWith("add:"):
+                // Types a link into the add box, presses Enter, and waits for the new status to load.
+                StartAdd();
+                _input!.Text = m[4..];
+                await CommitAdd(_input);
+                var until = DateTime.UtcNow.AddSeconds(20);
+                while (DateTime.UtcNow < until && _segs.Any(s => s.Status.Kind == Kind.Loading))
+                    await Task.Delay(300);
                 break;
             case "add":
                 StartAdd();

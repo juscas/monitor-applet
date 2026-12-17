@@ -40,7 +40,7 @@ Add a word after the link to set its tag, for example `owner/repo#418 lobby`.
 | `https://github.com/owner/repo/pull/123` or `owner/repo#123` | A PR: review requested, approved, changes requested, checks failing, merged |
 | `https://github.com/owner/repo/actions/workflows/build.yml` | The latest run of that workflow, on any branch |
 | `…/actions/workflows/build.yml?query=branch%3Amain` | The latest run on `main` |
-| `https://github.com/owner/repo/actions/runs/123456` | That run's workflow and branch, from then on |
+| `https://github.com/owner/repo/actions/runs/123456` | That one run, tagged with its run number (`mb#248`). Add several to watch builds of the same workflow side by side |
 | `reviews` | PRs waiting on your review |
 
 ## Config

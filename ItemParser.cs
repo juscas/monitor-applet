@@ -48,19 +48,18 @@ public static partial class ItemParser
 
         if ((m = RunUrl().Match(text)).Success)
         {
-            // A run link: watch that run's workflow on that run's branch.
+            // A run link: watch that one run (a workflow link follows whatever runs latest).
             var repo = m.Groups[1].Value;
             using var doc = await Gh.JsonAsync("api", $"repos/{repo}/actions/runs/{m.Groups[2].Value}");
             var r = doc.RootElement;
-            var path = r.GetProperty("path").GetString() ?? "";
-            var file = path.Split('@')[0];
-            if (!file.StartsWith(".github/workflows/"))
-                throw new FormatException("That run isn't from a workflow file, so it can't be followed.");
+            var file = (r.GetProperty("path").GetString() ?? "").Split('@')[0];
             return new WatchItem
             {
-                Type = "workflow",
+                Type = "run",
                 Repo = repo,
-                Workflow = System.IO.Path.GetFileName(file),
+                RunId = r.GetProperty("id").GetInt64(),
+                Number = r.GetProperty("run_number").GetInt32(),
+                Workflow = file.StartsWith(".github/workflows/") ? System.IO.Path.GetFileName(file) : null,
                 Branch = r.TryGetProperty("head_branch", out var hb) && hb.ValueKind == JsonValueKind.String ? hb.GetString() : null,
                 Tag = tag,
             };

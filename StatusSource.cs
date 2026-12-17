@@ -29,6 +29,7 @@ public static class StatusSource
     public static Task<ItemStatus> FetchAsync(WatchItem it) => it.Type switch
     {
         "workflow" => Workflow(it),
+        "run" => Run(it),
         "pr" => PullRequest(it),
         "reviews" => Reviews(it),
         _ => Task.FromResult(new ItemStatus(Kind.Error, it.Label ?? it.Type, "?", $"unknown type '{it.Type}'", null, "fix it in the config file")),
@@ -37,6 +38,7 @@ public static class StatusSource
     public static string DefaultName(WatchItem it) => it.Label ?? it.Type switch
     {
         "workflow" => System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "workflow") + (it.Branch is null ? "" : ":" + it.Branch),
+        "run" => System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "run") + (it.Branch is null ? "" : ":" + it.Branch) + $" #{it.Number}",
         "pr" => $"pr#{it.Number}",
         "reviews" => "review requests",
         _ => it.Type,
@@ -55,7 +57,9 @@ public static class StatusSource
                 var stem = System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "wf");
                 var words = stem.Split(new[] { '-', '_', '.', ' ' }, StringSplitOptions.RemoveEmptyEntries);
                 var t = words.Length > 1 ? string.Concat(words.Take(3).Select(w => w[0])) : stem;
-                return (t.Length > 3 ? t[..3] : t).ToLowerInvariant();
+                t = (t.Length > 3 ? t[..3] : t).ToLowerInvariant();
+                // A specific run also carries its run number, e.g. mb#2634.
+                return it.Type == "run" && it.Number is int rn ? $"{t}#{rn}" : t;
         }
     }
 
@@ -70,7 +74,22 @@ public static class StatusSource
         if (runs.GetArrayLength() == 0)
             return new(Kind.Idle, name, "no runs", "no runs yet", wfUrl, "open workflow");
 
-        var r = runs[0];
+        return await FromRun(it, runs[0], name, wfUrl);
+    }
+
+    /// <summary>One specific run, followed until it finishes and then kept as it ended.</summary>
+    static async Task<ItemStatus> Run(WatchItem it)
+    {
+        using var doc = await Gh.JsonAsync("api", $"repos/{it.Repo}/actions/runs/{it.RunId}");
+        var r = doc.RootElement;
+        var name = it.Label ?? $"{System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? Str(r, "name") ?? "run")}" +
+            $"{(Str(r, "head_branch") is { } b ? ":" + b : "")} #{r.GetProperty("run_number").GetInt32()}";
+        return await FromRun(it, r, name, $"https://github.com/{it.Repo}/actions/runs/{it.RunId}");
+    }
+
+    static async Task<ItemStatus> FromRun(WatchItem it, JsonElement r, string name, string fallbackUrl)
+    {
+        var wfUrl = fallbackUrl;
         long id = r.GetProperty("id").GetInt64();
         int num = r.GetProperty("run_number").GetInt32();
         var status = Str(r, "status");

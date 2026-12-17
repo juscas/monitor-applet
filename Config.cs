@@ -5,7 +5,10 @@ using System.Text.Json.Serialization;
 
 namespace MonitorApplet;
 
-/// <summary>One thing being watched. Type is "workflow", "pr" or "reviews".</summary>
+/// <summary>
+/// One thing being watched. Type is "workflow" (its latest run), "run" (one specific run),
+/// "pr" or "reviews". For a run, Number is its run number and RunId its id.
+/// </summary>
 public sealed class WatchItem
 {
     public string Type { get; set; } = "workflow";
@@ -13,10 +16,11 @@ public sealed class WatchItem
     public string? Workflow { get; set; }
     public string? Branch { get; set; }
     public int? Number { get; set; }
+    public long? RunId { get; set; }
     public string? Tag { get; set; }
     public string? Label { get; set; }
 
-    [JsonIgnore] public string Key => $"{Type}|{Repo}|{Workflow}|{Branch}|{Number}".ToLowerInvariant();
+    [JsonIgnore] public string Key => $"{Type}|{Repo}|{Workflow}|{Branch}|{Number}|{RunId}".ToLowerInvariant();
 }
 
 public sealed class StyleConfig

@@ -43,6 +43,8 @@ public sealed class StyleConfig
     public string SymbolFail { get; set; } = "●";
     public string SymbolReview { get; set; } = "●";
     public string SymbolIdle { get; set; } = "○";
+    /// <summary>A merged PR: done.</summary>
+    public string SymbolMerged { get; set; } = "✔";
     public string SymbolError { get; set; } = "?";
 }
 

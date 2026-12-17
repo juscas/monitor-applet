@@ -311,14 +311,18 @@ public static class StatusSource
     static async Task<ItemStatus> Reviews(WatchItem it)
     {
         using var doc = await Gh.JsonAsync("search", "prs", "--review-requested=@me", "--state=open",
-            "--json", "number,title,url,repository", "--limit", "50");
+            "--json", "number,title,url,repository,author", "--limit", "50");
         var arr = doc.RootElement;
         int n = arr.GetArrayLength();
         var name = it.Label ?? "review requests";
         const string list = "https://github.com/pulls/review-requested";
         if (n == 0) return new(Kind.Ok, name, "clear", "nothing waiting on you", list, "open review list");
         var first = arr[0];
+        // Who opened each PR leads its line, marked **bold** for the info box and padded so the rest lines up.
+        static string Author(JsonElement pr) => pr.TryGetProperty("author", out var a) ? Str(a, "login") ?? "?" : "?";
+        int width = arr.EnumerateArray().Select(pr => Author(pr).Length).DefaultIfEmpty(1).Max();
         var lines = arr.EnumerateArray().Select(pr =>
+            $"**{Author(pr)}**{new string(' ', width - Author(pr).Length)}  " +
             $"{(pr.TryGetProperty("repository", out var rp) ? Str(rp, "name") ?? Str(rp, "nameWithOwner") : null)}#{pr.GetProperty("number").GetInt32()} {Trunc(Str(pr, "title") ?? "", 60)}");
         return new ItemStatus(Kind.Review, name, $"{n} waiting", Lines(lines, n),
             n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list") { Count = n };

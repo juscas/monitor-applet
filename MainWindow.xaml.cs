@@ -442,6 +442,19 @@ string BarText(double p, int w)
         void Add(string text, bool strong = false) => Tip.Inlines.Add(new System.Windows.Documents.Run(text)
             { Foreground = strong ? color : _dim, FontWeight = strong ? FontWeights.Bold : FontWeights.Normal });
 
+        // Details may mark names as **bold**: shown bold in the user colour.
+        void AddMarked(string text)
+        {
+            var parts = text.Split("**");
+            for (int i = 0; i < parts.Length; i++)
+                if (parts[i].Length > 0)
+                    Tip.Inlines.Add(new System.Windows.Documents.Run(parts[i])
+                    {
+                        Foreground = i % 2 == 1 ? new SolidColorBrush(Col(_cfg.Theme.User)) : _dim,
+                        FontWeight = i % 2 == 1 ? FontWeights.Bold : FontWeights.Normal,
+                    });
+        }
+
         Tip.Inlines.Clear();
         var title = st.Title ?? st.Name;
         if (st.Kind == Kind.Running && st.Progress is double p)
@@ -463,7 +476,7 @@ string BarText(double p, int w)
         else
         {
             Add($"{title}  {st.Word}", true);
-            Add($"\n{st.Detail}");
+            AddMarked("\n" + st.Detail);
         }
         var timing = StatusSource.Timing(seg.Item, st);
         if (timing is not null)

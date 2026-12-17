@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(1) };
     int _frame;
     Geometry[] _frames = [];
+    Rect _spinCircle; // the circle the spinner's frames trace, in cell coordinates
     FontFamily _font = null!;
     Typeface _typeface = null!;
     double _charW, _cellW, _cellH;
@@ -122,6 +123,10 @@ public partial class MainWindow : Window
             g.Freeze();
             return g;
         }).ToArray();
+        // All frames together trace the spinner's circle; the count badge is drawn the same size and place.
+        var all = _frames.Select(g => g.Bounds).Where(b => !b.IsEmpty).Aggregate(Rect.Union);
+        var dia = Math.Round(Math.Max(all.Width, all.Height) + s.SpinnerOutline);
+        _spinCircle = new Rect(all.X + all.Width / 2 - dia / 2, all.Y + all.Height / 2 - dia / 2, dia, dia);
 
         _spin.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.SpinnerIntervalMs, 30, 2000));
     }
@@ -240,19 +245,21 @@ public partial class MainWindow : Window
         {
             FontFamily = new FontFamily(_cfg.Style.CountFont),
             FontWeight = FontWeights.Bold,
-            FontSize = Math.Max(8, _cfg.Style.FontSize - 2),
+            FontSize = Math.Max(6, Math.Round(_spinCircle.Height * 0.8)),
             Foreground = new SolidColorBrush(Col(_cfg.Theme.Background)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, -1, 0, 0),
         };
+        // A circle exactly where the spinner turns; two digits stretch it into a pill.
         s.Badge = new Border
         {
-            CornerRadius = new CornerRadius(2),
-            Padding = new Thickness(2, 0, 2, 0),
-            MinWidth = Math.Max(_cellW, 12),
-            Height = Math.Max(12, _cfg.Style.FontSize - 1),
-            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(_spinCircle.Height / 2),
+            Padding = new Thickness(1, 0, 1, 0),
+            MinWidth = _spinCircle.Width,
+            Height = _spinCircle.Height,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(_spinCircle.X, _spinCircle.Y, 0, 0),
             Child = s.BadgeText,
             Visibility = Visibility.Collapsed,
         };

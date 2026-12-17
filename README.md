@@ -7,7 +7,7 @@ workflow builds, pull requests, and your review queue.
 > ◝mb ●pr ●go ●#2814 ●#15349 ●rv +
 ```
 
-- **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs). The review queue and approved PRs show their count as a small badge (dark number on the status colour) instead of a dot.
+- **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs). The review queue and approved PRs show their count as a small round badge, the size of the spinner circle (dark number on the status colour) instead of a dot.
 - **Hover a status:** it is highlighted, and the info box shows it in full. Builds show the run's title (e.g. `manual build feat/x (backend dev, profiler) +CHEATS #253`) and, while running, two lined-up bars: **run** for the whole action (steps across the jobs that run, skipped jobs left out) and **stage** for the job it is on, with the job, step and step count. Then who started it, when, how long it has run or took, and what clicking does. PRs show their author, when they were opened and last updated.
 - **Click** a status to open the run or PR in your browser.
 - **Order:** statuses group themselves: builds first, then PRs, then your review queue, each in the order you added them.

@@ -27,6 +27,9 @@ sealed class Segment(WatchItem item, ItemStatus status)
     // The event the highlight is for, and when it ends (30 seconds on, or straight away on hover or click).
     public DateTimeOffset? FreshEvent;
     public DateTime FreshUntil;
+    public Grid Cell = null!;
+    public TranslateTransform Hop = null!;
+    public System.Windows.Shapes.Rectangle Sweep = null!;
     public DispatcherTimer? LeaveTimer;
     public Border Root = null!;
     public ShapePath Spinner = null!;
@@ -320,13 +323,30 @@ public partial class MainWindow : Window
         row.Children.Add(s.DetailHost);
         s.Row = row;
 
+        // "just now": the dot hops, and each time it lands a line sweeps along the bottom of the tile.
+        s.Cell = cell;
+        s.Hop = new TranslateTransform();
+        cell.RenderTransform = s.Hop;
+        s.Sweep = new System.Windows.Shapes.Rectangle
+        {
+            Height = 1.5,
+            Width = 0,
+            RadiusX = 0.75,
+            RadiusY = 0.75,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, -1),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        var stack = new Grid();
+        stack.Children.Add(row);
+        stack.Children.Add(s.Sweep);
+
         s.Root = new Border
         {
-            Child = row,
-            // A 1px outline that is invisible until the tile has something "just now"; the padding gives it back.
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brushes.Transparent,
-            Padding = new Thickness(2, 0, 3, 0),
+            Child = stack,
+            Padding = new Thickness(3, 1, 4, 1),
             CornerRadius = new CornerRadius(3),
             Background = Brushes.Transparent,
             Tag = s,
@@ -581,9 +601,9 @@ string BarText(double p, int w)
     }
 
     /// <summary>
-    /// Keeps a tile's "just now" outline in step with its status: when a new event shows up while it is still
-    /// "just now", the outline pulses in the status colour (with one flash when that starts) for 30 seconds,
-    /// or until the tile is hovered or clicked.
+    /// Keeps a tile's "just now" animation in step with its status: when a new event shows up while it is still
+    /// "just now", the tile flashes once, then its dot hops and a line sweeps under it, for 30 seconds or until
+    /// the tile is hovered or clicked.
     /// </summary>
     void UpdateFresh(Segment s, bool animate = true)
     {
@@ -598,21 +618,62 @@ string BarText(double p, int w)
         s.Fresh = fresh;
         if (!fresh)
         {
-            s.Root.BorderBrush = Brushes.Transparent;
+            StopJustNow(s);
             return;
         }
-        var c = KindColor(s.Status.Kind);
-        var brush = new SolidColorBrush(c);
-        s.Root.BorderBrush = brush;
+        s.Sweep.Fill = new SolidColorBrush(KindColor(s.Status.Kind));
+        s.Sweep.Visibility = Visibility.Visible;
         if (!animate) return;
-        brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Color.FromArgb(0x18, c.R, c.G, c.B), TimeSpan.FromMilliseconds(700))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-        });
+        StartJustNow(s);
         if (StatusSource.EventTime(s.Item, s.Status) != s.FlashedFor)
             Flash(s);
+    }
+
+    // One beat of the "just now" animation: the dot jumps, lands with a small bounce, and as it lands a line
+    // grows along the bottom of the tile from the left, then slides off to the right. Then a pause, and again.
+    static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(1400);
+    const double Land = 0.32, Grown = 0.72, Gone = 1.12; // seconds into the beat
+
+    void StartJustNow(Segment s)
+    {
+        static KeyTime At(double sec) => KeyTime.FromTimeSpan(TimeSpan.FromSeconds(sec));
+        var up = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        var down = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+        var hop = new DoubleAnimationUsingKeyFrames { Duration = Beat, RepeatBehavior = RepeatBehavior.Forever };
+        hop.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(0)));
+        hop.KeyFrames.Add(new EasingDoubleKeyFrame(-5, At(0.15), up));
+        hop.KeyFrames.Add(new EasingDoubleKeyFrame(0, At(Land), down));
+        hop.KeyFrames.Add(new EasingDoubleKeyFrame(-1.5, At(0.42), up));
+        hop.KeyFrames.Add(new EasingDoubleKeyFrame(0, At(0.52), down));
+        hop.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Beat.TotalSeconds)));
+        s.Hop.BeginAnimation(TranslateTransform.YProperty, hop);
+
+        // The line spans the tile's content (dot, tag and any detail).
+        s.Row.UpdateLayout();
+        double w = Math.Max(s.Row.ActualWidth, s.Row.DesiredSize.Width);
+        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+        var width = new DoubleAnimationUsingKeyFrames { Duration = Beat, RepeatBehavior = RepeatBehavior.Forever };
+        width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(0)));
+        width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Land)));
+        width.KeyFrames.Add(new EasingDoubleKeyFrame(w, At(Grown), ease));
+        width.KeyFrames.Add(new EasingDoubleKeyFrame(0, At(Gone), ease));
+        width.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, At(Beat.TotalSeconds)));
+        var left = new ThicknessAnimationUsingKeyFrames { Duration = Beat, RepeatBehavior = RepeatBehavior.Forever };
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(0)));
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(Grown)));
+        left.KeyFrames.Add(new EasingThicknessKeyFrame(new Thickness(w, 0, 0, -1), At(Gone), ease));
+        left.KeyFrames.Add(new DiscreteThicknessKeyFrame(new Thickness(0, 0, 0, -1), At(Beat.TotalSeconds)));
+        s.Sweep.BeginAnimation(WidthProperty, width);
+        s.Sweep.BeginAnimation(MarginProperty, left);
+    }
+
+    void StopJustNow(Segment s)
+    {
+        s.Hop.BeginAnimation(TranslateTransform.YProperty, null);
+        s.Hop.Y = 0;
+        s.Sweep.BeginAnimation(WidthProperty, null);
+        s.Sweep.BeginAnimation(MarginProperty, null);
+        s.Sweep.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>You've seen it: the highlight stops now.</summary>
@@ -712,13 +773,13 @@ string BarText(double p, int w)
         }
         else if (settled && prev.Kind != st.Kind)
             Flash(s);
-        // A colour change while the outline is pulsing restarts it in the new colour.
+        // A colour change mid-animation restarts it in the new colour.
         if (prev.Kind != st.Kind && s.Fresh)
         {
             s.Fresh = false;
-            s.Root.BorderBrush = Brushes.Transparent;
+            StopJustNow(s);
         }
-        // On the very first look, something that happened a moment ago pulses but doesn't flash.
+        // On the very first look, something that happened a moment ago animates but doesn't flash.
         if (!settled) s.FlashedFor = StatusSource.EventTime(s.Item, st);
         UpdateFresh(s);
     }
@@ -1150,12 +1211,22 @@ string BarText(double p, int w)
                     await Task.Delay(300);
                 break;
             case "fresh":
-                // Self-test: every tile drawn as if its event had just happened, outline at full strength.
-                foreach (var s in _segs)
+                // Self-test: every tile as if its event had just happened, frozen at moments of the animation:
+                // the dot at the top of its hop, the line growing, fully across, and sliding off.
+                foreach (var (s, i) in _segs.Select((s, i) => (s, i)))
                 {
                     s.Fresh = true;
                     s.FreshUntil = DateTime.MaxValue;
-                    s.Root.BorderBrush = new SolidColorBrush(KindColor(s.Status.Kind));
+                    s.Sweep.Fill = new SolidColorBrush(KindColor(s.Status.Kind));
+                    s.Row.UpdateLayout();
+                    double w = s.Row.ActualWidth;
+                    switch (i % 4)
+                    {
+                        case 0: s.Hop.Y = -5; break;
+                        case 1: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w * 0.5; break;
+                        case 2: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w; break;
+                        case 3: s.Sweep.Visibility = Visibility.Visible; s.Sweep.Width = w * 0.4; s.Sweep.Margin = new Thickness(w * 0.6, 0, 0, -1); break;
+                    }
                 }
                 await Task.Delay(200);
                 break;

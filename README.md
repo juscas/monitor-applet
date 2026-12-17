@@ -3,6 +3,31 @@
 A one-line, terminal-style status bar for Windows that stays on top of other windows. It watches up to 10 GitHub things at once:
 workflow builds, pull requests, and your review queue.
 
+## Download
+
+1. Install the [GitHub CLI](https://cli.github.com/) and log in once with `gh auth login`. All GitHub access goes through `gh`, so the applet needs no token of its own.
+2. Download **[MonitorApplet.exe](https://github.com/juscas/monitor-applet/releases/latest/download/MonitorApplet.exe)** from the [latest release](https://github.com/juscas/monitor-applet/releases/latest) and run it. It's one file with .NET built in, so there's nothing else to install.
+3. Click **`+`** on the bar and paste a PR or Actions link (see [Adding statuses](#adding-statuses)).
+
+Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Choose **More info**, then **Run anyway**.
+
+To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
+
+## Build from source
+
+Needs the .NET 8 SDK and the GitHub CLI (as above).
+
+```powershell
+git clone https://github.com/juscas/monitor-applet
+cd monitor-applet
+dotnet build -c Release
+.\bin\Release\net8.0-windows\MonitorApplet.exe
+```
+
+To make the single-file exe that releases use: `dotnet publish -c Release -r win-x64 -o publish`.
+
+## What it looks like
+
 <img src="docs/demo.gif" width="623" alt="The bar: two builds running, a failed run, a watched branch with 6 new merges, PRs and a review queue. The branch and a PR animate because something just happened on them.">
 
 <sub>Recorded from the app watching public repos (rust-lang/rust CI, cli/cli). The spinners are running builds; the hopping dots and sweeping lines are statuses where something just happened.</sub>
@@ -40,27 +65,6 @@ PRs show their state in colour: merged in purple, failing checks in red.
 Right-click for the menu:
 
 <img src="docs/menu.png" width="291" alt="Menu: open, rerun failed jobs, refresh, rename tag, remove (middle-click), add status, refresh all, open config, reload config, exit">
-
-## Download
-
-1. Install the [GitHub CLI](https://cli.github.com/) and log in once with `gh auth login`. All GitHub access goes through `gh`, so the applet needs no token of its own.
-2. Download **[MonitorApplet.exe](https://github.com/juscas/monitor-applet/releases/latest/download/MonitorApplet.exe)** from the [latest release](https://github.com/juscas/monitor-applet/releases/latest) and run it. It's one file with .NET built in, so there's nothing else to install.
-3. Click **`+`** on the bar and paste a PR or Actions link (see [Adding statuses](#adding-statuses)).
-
-Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Choose **More info**, then **Run anyway**.
-
-To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
-
-## Build from source
-
-Needs the .NET 8 SDK.
-
-```powershell
-dotnet build -c Release
-.\bin\Release\net8.0-windows\MonitorApplet.exe
-```
-
-To make the single-file exe that releases use: `dotnet publish -c Release -r win-x64 -o publish`.
 
 ## Adding statuses
 

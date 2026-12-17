@@ -12,6 +12,7 @@ workflow builds, pull requests, and your review queue.
 - **Click** a status to open the run or PR in your browser.
 - **Order:** statuses group themselves: builds first, then PRs, then your review queue, each in the order you added them.
 - **`+`** opens a text box in the bar to add a status. Enter adds it and Esc cancels.
+- **Middle-click** a status to remove it.
 - **Right-click** for a menu: rerun failed jobs, refresh, rename tag (edited in the bar), mark as seen (branches), remove, add a status, open or reload the config, or exit.
 - **Drag** anywhere on the bar to move it. It snaps to screen edges and expands away from the nearest edge.
 - A status flashes when its state changes, for example from running to passed.

@@ -361,6 +361,13 @@ public partial class MainWindow : Window
             if (!s.Hovered) SetHover(s, true);
             DismissFresh(s);
         };
+        // Middle-click removes the status, like closing a browser tab.
+        s.Root.MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle || _renaming == s) return;
+            e.Handled = true;
+            Remove(s);
+        };
         s.Root.MouseLeave += (_, _) =>
         {
             // A short grace period so a brief slip off the edge doesn't collapse it.
@@ -883,7 +890,7 @@ string BarText(double p, int w)
                 Item("mark as seen", () => MarkSeen(seg));
             Item("refresh", () => { seg.NextPoll = DateTime.MinValue; });
             Item("rename tag", () => StartRename(seg));
-            Item("remove", () => Remove(seg));
+            Item("remove  (middle-click)", () => Remove(seg));
             menu.Items.Add(new Separator { Style = (Style)styles["sep"] });
         }
 

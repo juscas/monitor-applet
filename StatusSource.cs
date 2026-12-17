@@ -48,7 +48,7 @@ public static class StatusSource
         switch (it.Type)
         {
             case "pr":
-                return it.Number?.ToString() ?? "pr";
+                return it.Number is int n ? $"#{n}" : "pr";
             case "reviews":
                 return "rv";
             default:

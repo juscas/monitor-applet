@@ -4,7 +4,7 @@ A one-line, terminal-style status bar for Windows that stays on top of other win
 workflow builds, pull requests, and your review queue.
 
 ```
-> ◝mb ●pr ●go ●2814 ●15349 ●rv
+> ◝mb ●pr ●go ●#2814 ●#15349 ●rv
 ```
 
 - **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs).

@@ -184,9 +184,10 @@ public partial class MainWindow : Window
     static int CategoryRank(WatchItem it) => it.Type switch
     {
         "workflow" or "run" => 0,
-        "pr" => 1,
-        "reviews" => 2,
-        _ => 3,
+        "branch" => 1,
+        "pr" => 2,
+        "reviews" => 3,
+        _ => 4,
     };
 
     /// <summary>Measures the collapsed bar and sizes the window to fit the bar plus the widest expansion and the hint line.</summary>
@@ -377,7 +378,22 @@ string BarText(double p, int w)
             Add($"\n{st.Detail}");
         }
         var timing = StatusSource.Timing(seg.Item, st);
-        if (timing is not null) Add("\n" + timing);
+        if (timing is not null)
+        {
+            // The elapsed time is what matters most on this line, so it stands out.
+            var now = DateTimeOffset.UtcNow;
+            string? elapsed = seg.Item.Type is "pr" or "branch"
+                ? (seg.Item.Type == "pr" ? st.Finished : st.Started) is { } t ? StatusSource.Ago(t) : null
+                : st.Started is { } a ? StatusSource.Span((st.Kind == Kind.Running ? now : st.Finished ?? now) - a) : null;
+            int at = elapsed is null ? -1 : timing.LastIndexOf(elapsed, StringComparison.Ordinal);
+            if (at < 0) Add("\n" + timing);
+            else
+            {
+                Add("\n" + timing[..at]);
+                Add(elapsed!, true);
+                Add(timing[(at + elapsed!.Length)..]);
+            }
+        }
         var click = st.ClickHint.Contains("right-click") ? st.ClickHint : st.ClickHint + "  ·  right-click for more";
         Add($"\nclick: {click}");
     }
@@ -412,7 +428,7 @@ string BarText(double p, int w)
         if (text is null && _input is not null)
             text = _renaming is not null
                 ? "type a new tag, or leave it empty for the automatic one\nenter: save  ·  esc: cancel"
-                : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
+                : "paste a PR, workflow, run or branch link, owner/repo#123, owner/repo@branch, or 'reviews'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
         if (text is null && hovered is not null)
         {
             FillInfo(hovered);
@@ -498,9 +514,18 @@ string BarText(double p, int w)
         // A finished single run rarely changes (only if it is rerun), so check it less often.
         s.NextPoll = DateTime.UtcNow.AddSeconds(st.Kind == Kind.Running ? _cfg.ActivePollSeconds
             : s.Item.Type == "run" ? Math.Max(_cfg.PollSeconds, 300) : _cfg.PollSeconds);
+        // A branch's first look takes its current commit as seen, so only later pushes ping.
+        if (s.Item.Type == "branch" && s.Item.SeenSha is null && st.Sha is not null)
+        {
+            s.Item.SeenSha = st.Sha;
+            Save();
+        }
         Paint(s);
         if (prev.Kind is not (Kind.Loading or Kind.Error) && prev.Kind != st.Kind)
+        {
             Flash(s);
+            if (s.Item.Type == "branch" && st.Kind == Kind.Review) System.Media.SystemSounds.Asterisk.Play();
+        }
     }
 
     // ---------- mouse ----------
@@ -547,6 +572,18 @@ string BarText(double p, int w)
         if (s.Status.Url is not { } url) return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) { ShowNotice("couldn't open link: " + ex.Message); }
+        MarkSeen(s);
+    }
+
+    /// <summary>For a branch with new pushes: remember its current commit, so it goes quiet until the next push.</summary>
+    void MarkSeen(Segment s)
+    {
+        if (s.Item.Type != "branch" || s.Status.Kind != Kind.Review || s.Status.Sha is not { } sha) return;
+        s.Item.SeenSha = sha;
+        Save();
+        s.Status = s.Status with { Kind = Kind.Idle, Word = "quiet", ClickHint = "open commits" };
+        s.NextPoll = DateTime.MinValue;
+        Paint(s);
     }
 
     void OnRightUp(object sender, MouseButtonEventArgs e)
@@ -579,6 +616,8 @@ string BarText(double p, int w)
             Item("open", () => Open(seg), seg.Status.Url is not null);
             if (seg.Item.Type is "workflow" or "run" && seg.Status.Kind == Kind.Fail && seg.Status.RunId is long id)
                 Item("rerun failed jobs", () => _ = Rerun(seg, id));
+            if (seg.Item.Type == "branch" && seg.Status.Kind == Kind.Review)
+                Item("mark as seen", () => MarkSeen(seg));
             Item("refresh", () => { seg.NextPoll = DateTime.MinValue; });
             Item("rename tag", () => StartRename(seg));
             Item("remove", () => Remove(seg));

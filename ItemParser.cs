@@ -18,10 +18,16 @@ public static partial class ItemParser
     [GeneratedRegex(@"^([\w.-]+/[\w.-]+)#(\d+)$")]
     private static partial Regex PrShort();
 
+    [GeneratedRegex(@"github\.com/([^/\s]+/[^/\s]+)/(?:tree|commits)/([^?#\s]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex BranchUrl();
+
+    [GeneratedRegex(@"^([\w.-]+/[\w.-]+)@(\S+)$")]
+    private static partial Regex BranchShort();
+
     [GeneratedRegex(@"branch:(\S+)")]
     private static partial Regex BranchQuery();
 
-    public const string Help = "Paste a PR link, a workflow link, a run link, owner/repo#123, or 'reviews'.";
+    public const string Help = "Paste a PR link, a workflow link, a run link, owner/repo#123, owner/repo@branch, or 'reviews'.";
 
     public static async Task<WatchItem> ParseAsync(string text, string? tag)
     {
@@ -34,6 +40,9 @@ public static partial class ItemParser
 
         if ((m = PrUrl().Match(text)).Success || (m = PrShort().Match(text)).Success)
             return new WatchItem { Type = "pr", Repo = m.Groups[1].Value, Number = int.Parse(m.Groups[2].Value), Tag = tag };
+
+        if ((m = BranchUrl().Match(text)).Success || (m = BranchShort().Match(text)).Success)
+            return new WatchItem { Type = "branch", Repo = m.Groups[1].Value, Branch = Uri.UnescapeDataString(m.Groups[2].Value.TrimEnd('/')), Tag = tag };
 
         if ((m = WorkflowUrl().Match(text)).Success)
         {

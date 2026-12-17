@@ -29,6 +29,9 @@ public sealed record ItemStatus(
     /// <summary>Who started the run, or who opened the PR.</summary>
     public string? By { get; init; }
 
+    /// <summary>For a branch: the commit it now points at.</summary>
+    public string? Sha { get; init; }
+
     /// <summary>For a running build: the job and step it is on, and that job's own progress.</summary>
     public Stage? Stage { get; init; }
 
@@ -44,6 +47,7 @@ public static class StatusSource
         "run" => Run(it),
         "pr" => PullRequest(it),
         "reviews" => Reviews(it),
+        "branch" => Branch(it),
         _ => Task.FromResult(new ItemStatus(Kind.Error, it.Label ?? it.Type, "?", $"unknown type '{it.Type}'", null, "fix it in the config file")),
     };
 
@@ -53,6 +57,7 @@ public static class StatusSource
         "run" => System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "run") + (it.Branch is null ? "" : ":" + it.Branch) + $" #{it.Number}",
         "pr" => $"pr#{it.Number}",
         "reviews" => "review requests",
+        "branch" => $"{it.Repo?.Split('/').Last()}:{it.Branch}",
         _ => it.Type,
     };
 
@@ -65,6 +70,10 @@ public static class StatusSource
                 return it.Number is int n ? $"#{n}" : "pr";
             case "reviews":
                 return "rv";
+            case "branch":
+                // Last part of the branch name; long ones are cut to 3 letters (development -> dev).
+                var last = (it.Branch ?? "br").Split('/').Last();
+                return last.Length > 8 ? last[..3].ToLowerInvariant() : last;
             default:
                 var stem = System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "wf");
                 var words = stem.Split(new[] { '-', '_', '.', ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -264,6 +273,8 @@ public static class StatusSource
         if (st.Started is not { } s) return null;
         var now = DateTimeOffset.UtcNow;
         var by = st.By is null ? "" : " by " + st.By;
+        if (it.Type == "branch")
+            return $"pushed {Clock(s)}{by} · {Ago(s)}";
         if (it.Type == "pr")
             return $"opened {Clock(s)}{by}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
         if (st.Kind == Kind.Running)
@@ -294,6 +305,42 @@ public static class StatusSource
         var more = n > 1 ? $" (+{n - 1} more)" : "";
         return new(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
             n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list");
+    }
+
+    /// <summary>
+    /// The branch's latest commit. Anything pushed since the last commit you looked at (SeenSha) shows as new,
+    /// amber, until you click it; the first look just takes the current commit as seen.
+    /// </summary>
+    static async Task<ItemStatus> Branch(WatchItem it)
+    {
+        var name = DefaultName(it);
+        using var doc = await Gh.JsonAsync("api", $"repos/{it.Repo}/commits/{Uri.EscapeDataString(it.Branch ?? "")}");
+        var c = doc.RootElement;
+        var sha = Str(c, "sha") ?? "";
+        var commit = c.GetProperty("commit");
+        var msg = (Str(commit, "message") ?? "").Split('\n')[0];
+        var when = commit.TryGetProperty("committer", out var cm) ? Date(cm, "date") : null;
+        var who = c.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object ? Str(au, "login")
+            : commit.TryGetProperty("author", out var ca) ? Str(ca, "name") : null;
+        var commitsUrl = $"https://github.com/{it.Repo}/commits/{it.Branch}";
+
+        if (it.SeenSha is null || it.SeenSha == sha)
+            return new ItemStatus(Kind.Idle, name, "quiet", $"latest: {Trunc(msg, 70)}", commitsUrl, "open commits")
+                { Started = when, By = who, Sha = sha, Title = $"{it.Repo}  {it.Branch}" };
+
+        // New since you last looked: how many commits, opened as a compare view.
+        int count = 0;
+        try
+        {
+            using var cmp = await Gh.JsonAsync("api", $"repos/{it.Repo}/compare/{it.SeenSha}...{sha}");
+            count = cmp.RootElement.TryGetProperty("ahead_by", out var ab) ? ab.GetInt32() : 0;
+        }
+        catch { } // the old commit may be gone after a force-push
+        var what = count > 1 ? $"{count} new commits, latest: " : count == 1 ? "new commit: " : "pushed: ";
+        return new ItemStatus(Kind.Review, name, "pushed", what + Trunc(msg, 60),
+            count > 0 ? $"https://github.com/{it.Repo}/compare/{it.SeenSha[..12]}...{sha[..12]}" : commitsUrl,
+            "open what changed and mark it seen")
+            { Started = when, By = who, Sha = sha, Title = $"{it.Repo}  {it.Branch}" };
     }
 
     static string? Str(JsonElement e, string p) =>

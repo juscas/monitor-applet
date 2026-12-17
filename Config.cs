@@ -7,7 +7,8 @@ namespace MonitorApplet;
 
 /// <summary>
 /// One thing being watched. Type is "workflow" (its latest run), "run" (one specific run),
-/// "pr" or "reviews". For a run, Number is its run number and RunId its id.
+/// "pr", "reviews" or "branch" (pings when the branch is pushed to). For a run, Number is its run number and RunId its id.
+/// For a branch, SeenSha is the last commit you've looked at.
 /// </summary>
 public sealed class WatchItem
 {
@@ -17,6 +18,7 @@ public sealed class WatchItem
     public string? Branch { get; set; }
     public int? Number { get; set; }
     public long? RunId { get; set; }
+    public string? SeenSha { get; set; }
     public string? Tag { get; set; }
     public string? Label { get; set; }
 

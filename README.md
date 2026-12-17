@@ -41,19 +41,26 @@ Right-click for the menu:
 
 <img src="docs/menu.png" width="291" alt="Menu: open, rerun failed jobs, refresh, rename tag, remove (middle-click), add status, refresh all, open config, reload config, exit">
 
-## Requirements
+## Download
 
-- Windows, with the .NET 8 desktop runtime
-- [GitHub CLI](https://cli.github.com/), logged in (`gh auth login`). All GitHub access goes through `gh`, so the applet needs no token of its own.
+1. Install the [GitHub CLI](https://cli.github.com/) and log in once with `gh auth login`. All GitHub access goes through `gh`, so the applet needs no token of its own.
+2. Download **[MonitorApplet.exe](https://github.com/juscas/monitor-applet/releases/latest/download/MonitorApplet.exe)** from the [latest release](https://github.com/juscas/monitor-applet/releases/latest) and run it. It's one file with .NET built in, so there's nothing else to install.
+3. Click **`+`** on the bar and paste a PR or Actions link (see [Adding statuses](#adding-statuses)).
 
-## Run
+Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Choose **More info**, then **Run anyway**.
+
+To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
+
+## Build from source
+
+Needs the .NET 8 SDK.
 
 ```powershell
 dotnet build -c Release
 .\bin\Release\net8.0-windows\MonitorApplet.exe
 ```
 
-To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
+To make the single-file exe that releases use: `dotnet publish -c Release -r win-x64 -o publish`.
 
 ## Adding statuses
 

@@ -282,6 +282,20 @@ public static class StatusSource
         return Pr(Kind.Review, "review", "open PR");
     }
 
+    /// <summary>
+    /// When the thing the timing line's "… ago" counts from happened: the push, the last update, the finished run.
+    /// Null for a running build, which shows how long it has run instead.
+    /// </summary>
+    public static DateTimeOffset? EventTime(WatchItem it, ItemStatus st) =>
+        it.Type is "branch" or "approved" or "pending" ? st.Started
+        : it.Type == "pr" ? st.Finished
+        : st.Kind is Kind.Running or Kind.Loading or Kind.Error ? null
+        : st.Finished;
+
+    /// <summary>The event happened under a minute ago: the timing line says "just now".</summary>
+    public static bool IsJustNow(WatchItem it, ItemStatus st) =>
+        EventTime(it, st) is { } t && DateTimeOffset.UtcNow - t < TimeSpan.FromMinutes(1);
+
     /// <summary>The timing part of a status's details, worked out fresh each time so it ticks.</summary>
     public static string? Timing(WatchItem it, ItemStatus st)
     {

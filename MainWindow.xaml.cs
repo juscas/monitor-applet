@@ -21,6 +21,9 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public ItemStatus Status = status;
     public DateTime NextPoll = DateTime.MinValue;
     public bool Busy, Hovered;
+    // "just now": the outline pulses while the event is under a minute old; FlashedFor is the event already flashed for.
+    public bool Fresh;
+    public DateTimeOffset? FlashedFor;
     public DispatcherTimer? LeaveTimer;
     public Border Root = null!;
     public ShapePath Spinner = null!;
@@ -317,7 +320,10 @@ public partial class MainWindow : Window
         s.Root = new Border
         {
             Child = row,
-            Padding = new Thickness(3, 1, 4, 1),
+            // A 1px outline that is invisible until the tile has something "just now"; the padding gives it back.
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brushes.Transparent,
+            Padding = new Thickness(2, 0, 3, 0),
             CornerRadius = new CornerRadius(3),
             Background = Brushes.Transparent,
             Tag = s,
@@ -570,8 +576,37 @@ string BarText(double p, int w)
         _noticeTimer.Start();
     }
 
+    /// <summary>
+    /// Keeps a tile's "just now" outline in step with its status: when its event is under a minute old the
+    /// outline pulses in the status colour (with one flash when that starts), then goes away.
+    /// </summary>
+    void UpdateFresh(Segment s, bool animate = true)
+    {
+        bool fresh = StatusSource.IsJustNow(s.Item, s.Status);
+        if (fresh == s.Fresh) return;
+        s.Fresh = fresh;
+        if (!fresh)
+        {
+            s.Root.BorderBrush = Brushes.Transparent;
+            return;
+        }
+        var c = KindColor(s.Status.Kind);
+        var brush = new SolidColorBrush(c);
+        s.Root.BorderBrush = brush;
+        if (!animate) return;
+        brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Color.FromArgb(0x18, c.R, c.G, c.B), TimeSpan.FromMilliseconds(700))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+        });
+        if (StatusSource.EventTime(s.Item, s.Status) != s.FlashedFor)
+            Flash(s);
+    }
+
     void Flash(Segment s)
     {
+        s.FlashedFor = StatusSource.EventTime(s.Item, s.Status);
         var c = KindColor(s.Status.Kind);
         var brush = new SolidColorBrush(Color.FromArgb(0x70, c.R, c.G, c.B));
         s.Root.Background = brush;
@@ -604,6 +639,7 @@ string BarText(double p, int w)
                 _ = PollAsync(s);
             else if (s.Status.Kind == Kind.Running)
                 Paint(s); // elapsed time ticks every second
+            UpdateFresh(s); // "just now" wears off after a minute
         }
         if (_segs.Any(x => x.Hovered)) UpdateTip();
     }
@@ -658,6 +694,15 @@ string BarText(double p, int w)
         }
         else if (settled && prev.Kind != st.Kind)
             Flash(s);
+        // A colour change while the outline is pulsing restarts it in the new colour.
+        if (prev.Kind != st.Kind && s.Fresh)
+        {
+            s.Fresh = false;
+            s.Root.BorderBrush = Brushes.Transparent;
+        }
+        // On the very first look, something that happened a moment ago pulses but doesn't flash.
+        if (!settled) s.FlashedFor = StatusSource.EventTime(s.Item, st);
+        UpdateFresh(s);
     }
 
     // ---------- mouse ----------
@@ -1085,6 +1130,15 @@ string BarText(double p, int w)
                 var until = DateTime.UtcNow.AddSeconds(20);
                 while (DateTime.UtcNow < until && _segs.Any(s => s.Status.Kind == Kind.Loading))
                     await Task.Delay(300);
+                break;
+            case "fresh":
+                // Self-test: every tile drawn as if its event had just happened, outline at full strength.
+                foreach (var s in _segs)
+                {
+                    s.Fresh = true;
+                    s.Root.BorderBrush = new SolidColorBrush(KindColor(s.Status.Kind));
+                }
+                await Task.Delay(200);
                 break;
             case "badges":
             {

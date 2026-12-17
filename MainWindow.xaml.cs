@@ -536,11 +536,18 @@ string BarText(double p, int w)
             Save();
         }
         Paint(s);
-        if (prev.Kind is not (Kind.Loading or Kind.Error) && prev.Kind != st.Kind)
+        bool settled = prev.Kind is not (Kind.Loading or Kind.Error);
+        if (s.Item.Type == "branch")
         {
-            Flash(s);
-            if (s.Item.Type == "branch" && st.Kind == Kind.Review) System.Media.SystemSounds.Asterisk.Play();
+            // Every new push pings, even while earlier ones are still unseen.
+            if (settled && st.Kind == Kind.Review && st.Sha != prev.Sha)
+            {
+                Flash(s);
+                System.Media.SystemSounds.Asterisk.Play();
+            }
         }
+        else if (settled && prev.Kind != st.Kind)
+            Flash(s);
     }
 
     // ---------- mouse ----------

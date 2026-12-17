@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json;
 
 namespace MonitorApplet;
@@ -368,19 +369,38 @@ public static class StatusSource
             return new ItemStatus(Kind.Idle, name, "quiet", $"latest: {Trunc(msg, 70)}", commitsUrl, "open commits")
                 { Started = when, By = who, Sha = sha, Title = $"{it.Repo}  {it.Branch}" };
 
-        // New since you last looked: how many commits, opened as a compare view.
+        // New since you last looked: how many commits, and which PRs were merged in (merge commits, or squashes
+        // ending in "(#123)"). The count lives on until you look, since it is worked out from SeenSha, which is saved.
         int count = 0;
+        var merged = new List<string>();
         try
         {
             using var cmp = await Gh.JsonAsync("api", $"repos/{it.Repo}/compare/{it.SeenSha}...{sha}");
-            count = cmp.RootElement.TryGetProperty("ahead_by", out var ab) ? ab.GetInt32() : 0;
+            var root = cmp.RootElement;
+            count = root.TryGetProperty("ahead_by", out var ab) ? ab.GetInt32() : 0;
+            if (root.TryGetProperty("commits", out var commits))
+                foreach (var cmt in commits.EnumerateArray().Reverse())
+                {
+                    var first = (Str(cmt.GetProperty("commit"), "message") ?? "").Split('\n')[0];
+                    int parents = cmt.TryGetProperty("parents", out var ps) ? ps.GetArrayLength() : 1;
+                    var mm = Regex.Match(first, @"^Merge pull request #(\d+) from [^/\s]+/(\S+)");
+                    var sq = Regex.Match(first, @"^(.*) \(#(\d+)\)$");
+                    if (parents >= 2 && mm.Success) merged.Add($"#{mm.Groups[1].Value} {mm.Groups[2].Value}");
+                    else if (parents == 1 && sq.Success) merged.Add($"#{sq.Groups[2].Value} {sq.Groups[1].Value}");
+                }
         }
         catch { } // the old commit may be gone after a force-push
-        var what = count > 1 ? $"{count} new commits, latest: " : count == 1 ? "new commit: " : "pushed: ";
-        return new ItemStatus(Kind.Review, name, "pushed", what + Trunc(msg, 60),
+        string what;
+        if (merged.Count > 0)
+        {
+            var listed = string.Join(", ", merged.Take(3).Select(m => Trunc(m, 34)));
+            what = $"{merged.Count} merged: {listed}{(merged.Count > 3 ? $", +{merged.Count - 3} more" : "")}";
+        }
+        else what = (count > 1 ? $"{count} new commits, latest: " : count == 1 ? "new commit: " : "pushed: ") + Trunc(msg, 60);
+        return new ItemStatus(Kind.Review, name, merged.Count > 0 ? $"{merged.Count} merged" : "pushed", what,
             count > 0 ? $"https://github.com/{it.Repo}/compare/{it.SeenSha[..12]}...{sha[..12]}" : commitsUrl,
             "open what changed and mark it seen")
-            { Started = when, By = who, Sha = sha, Title = $"{it.Repo}  {it.Branch}" };
+            { Started = when, By = who, Sha = sha, Title = $"{it.Repo}  {it.Branch}", Count = merged.Count > 0 ? merged.Count : null };
     }
 
     static string? Str(JsonElement e, string p) =>

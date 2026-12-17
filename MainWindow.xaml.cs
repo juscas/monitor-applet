@@ -215,7 +215,8 @@ public partial class MainWindow : Window
 
         // Measure the hint line on its own: re-measuring Root before the window is shown returns the cached size.
         // The hint is two lines: details and timing, then what a click does.
-        Tip.Text = "M\nM\nM\nM\nM";
+        // Title, a list of PRs (one per line, then "+N more"), timing, and the click line.
+        Tip.Text = string.Join("\n", Enumerable.Repeat("M", 4 + StatusSource.ListLines));
         Tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var withTip = _ch + Math.Ceiling(Tip.DesiredSize.Height) + 1;
 

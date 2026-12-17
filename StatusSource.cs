@@ -318,11 +318,17 @@ public static class StatusSource
         const string list = "https://github.com/pulls/review-requested";
         if (n == 0) return new(Kind.Ok, name, "clear", "nothing waiting on you", list, "open review list");
         var first = arr[0];
-        var repo = first.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null;
-        var more = n > 1 ? $" (+{n - 1} more)" : "";
-        return new ItemStatus(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
+        var lines = arr.EnumerateArray().Select(pr =>
+            $"{(pr.TryGetProperty("repository", out var rp) ? Str(rp, "name") ?? Str(rp, "nameWithOwner") : null)}#{pr.GetProperty("number").GetInt32()} {Trunc(Str(pr, "title") ?? "", 60)}");
+        return new ItemStatus(Kind.Review, name, $"{n} waiting", Lines(lines, n),
             n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list") { Count = n };
     }
+
+    /// <summary>How many PRs a list status shows in the info box, one per line, before "+N more".</summary>
+    public const int ListLines = 6;
+
+    static string Lines(IEnumerable<string> items, int total) =>
+        string.Join("\n", items.Take(ListLines)) + (total > ListLines ? $"\n+{total - ListLines} more" : "");
 
     /// <summary>Your open PRs, drafts left out, that aren't approved yet; ones with changes requested are marked.</summary>
     static async Task<ItemStatus> Pending(WatchItem it)
@@ -342,12 +348,11 @@ public static class StatusSource
         if (prs.Count == 0)
             return new(Kind.Idle, name, "none", "nothing of yours is waiting on review", list, "open your PRs");
 
-        var lines = prs.Take(3).Select(pr => $"#{pr.GetProperty("number").GetInt32()}{(asked.Contains(Key(pr)) ? " (changes requested)" : "")} {Trunc(Str(pr, "title") ?? "", 40)}");
-        var more = prs.Count > 3 ? $" · +{prs.Count - 3} more" : "";
+        var lines = prs.Select(pr => $"#{pr.GetProperty("number").GetInt32()} {Trunc(Str(pr, "title") ?? "", 60)}{(asked.Contains(Key(pr)) ? "  · changes requested" : "")}");
         int nAsked = prs.Count(pr => asked.Contains(Key(pr)));
         var first = prs[0];
         return new(Kind.Review, name, nAsked > 0 ? $"{prs.Count} pending, {nAsked} need changes" : $"{prs.Count} pending",
-            string.Join(" · ", lines) + more,
+            Lines(lines, prs.Count),
             prs.Count == 1 ? Str(first, "url") : list, prs.Count == 1 ? $"open #{first.GetProperty("number").GetInt32()}" : "open your pending PRs")
             { Count = prs.Count, Keys = prs.Select(Key).ToList(), Started = Date(first, "updatedAt") };
     }
@@ -371,11 +376,10 @@ public static class StatusSource
             var repo = pr.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null;
             int num = pr.GetProperty("number").GetInt32();
             keys.Add($"{repo}#{num}");
-            if (lines.Count < 3) lines.Add($"#{num} {Trunc(Str(pr, "title") ?? "", 50)}");
+            lines.Add($"#{num} {Trunc(Str(pr, "title") ?? "", 60)}");
         }
-        var more = n > 3 ? $" · +{n - 3} more" : "";
         var first = arr[0];
-        return new(Kind.Ok, name, $"{n} approved", string.Join(" · ", lines) + more,
+        return new(Kind.Ok, name, $"{n} approved", Lines(lines, n),
             n == 1 ? Str(first, "url") : list, n == 1 ? $"open #{first.GetProperty("number").GetInt32()} to merge" : "open your approved PRs")
             { Keys = keys, Started = Date(first, "updatedAt"), Count = n };
     }

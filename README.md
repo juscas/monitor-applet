@@ -10,10 +10,10 @@ workflow builds, pull requests, and your review queue.
 - **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs).
 - **Hover a status:** it expands inline (name, `█░` progress, %, time running) and a two-line hint shows details, when it started, how long it ran or has been running, and what clicking does. PRs show when they were opened and last updated.
 - **Click** a status to open the run or PR in your browser.
-- **Drag a status** left or right to reorder it.
+- **Order:** statuses group themselves: builds first, then PRs, then your review queue, each in the order you added them.
 - **`+`** opens a text box in the bar to add a status. Enter adds it and Esc cancels.
 - **Right-click** for a menu: rerun failed jobs, refresh, rename tag (edited in the bar), remove, add a status, open or reload the config, or exit.
-- **Drag the `>` prompt** to move the bar anywhere. It snaps to screen edges and expands away from the nearest edge.
+- **Drag** anywhere on the bar to move it. It snaps to screen edges and expands away from the nearest edge.
 - A status flashes when its state changes, for example from running to passed.
 
 ## Requirements

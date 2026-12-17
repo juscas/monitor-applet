@@ -63,11 +63,6 @@ public partial class MainWindow : Window
     TextBox? _input;
     Segment? _renaming;
 
-    // Drag to reorder: press on a status, move past a few pixels, and it follows the mouse.
-    Segment? _pressSeg;
-    Point _pressPt;
-    bool _reordering;
-
     public MainWindow(string configPath, string? snapshotPath = null, string? snapshotMode = null)
     {
         InitializeComponent();
@@ -82,9 +77,6 @@ public partial class MainWindow : Window
 
         Root.MouseLeftButtonDown += OnLeftDown;
         Root.MouseRightButtonUp += OnRightUp;
-        Bar.MouseMove += OnBarMove;
-        Bar.MouseLeftButtonUp += OnBarUp;
-        Bar.LostMouseCapture += (_, _) => EndPress(save: _reordering);
         Loaded += OnLoaded;
 
         _spin.Tick += (_, _) => SpinTick();
@@ -162,14 +154,15 @@ public partial class MainWindow : Window
         _input = null;
         _renaming = null;
 
-        // The prompt is the grip for moving the whole bar.
+
         _prompt = Text("> ", _dim);
-        _prompt.Cursor = Cursors.SizeAll;
+
         _prompt.MouseEnter += (_, _) => { _promptHovered = true; UpdateTip(); };
         _prompt.MouseLeave += (_, _) => { _promptHovered = false; UpdateTip(); };
         Bar.Children.Add(_prompt);
 
-        foreach (var item in _cfg.Items.Take(_cfg.MaxItems))
+        // Grouped by kind: builds, then PRs, then the review queue; added order within each group.
+        foreach (var item in _cfg.Items.Take(_cfg.MaxItems).OrderBy(CategoryRank))
         {
             var seg = MakeSegment(item, old.GetValueOrDefault(item.Key) ?? ItemStatus.Loading(StatusSource.DefaultName(item)));
             _segs.Add(seg);
@@ -187,6 +180,14 @@ public partial class MainWindow : Window
         UpdateTip();
         Relayout();
     }
+
+    static int CategoryRank(WatchItem it) => it.Type switch
+    {
+        "workflow" => 0,
+        "pr" => 1,
+        "reviews" => 2,
+        _ => 3,
+    };
 
     /// <summary>Measures the collapsed bar and sizes the window to fit the bar plus the widest expansion and the hint line.</summary>
     void Relayout()
@@ -258,7 +259,7 @@ public partial class MainWindow : Window
         };
         s.Root.MouseEnter += (_, _) =>
         {
-            if (_reordering || _renaming == s) return;
+            if (_renaming == s) return;
             s.LeaveTimer?.Stop();
             foreach (var other in _segs)
                 if (other != s && other.Hovered) { other.LeaveTimer?.Stop(); SetHover(other, false); }
@@ -366,15 +367,13 @@ public partial class MainWindow : Window
             text = _renaming is not null
                 ? "type a new tag, or leave it empty for the automatic one\nenter: save  ·  esc: cancel"
                 : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'; a word after it sets the tag\nenter: add  ·  esc: cancel";
-        if (text is null && _reordering)
-            text = "release to drop it here";
         if (text is null && hovered is not null)
         {
             var timing = StatusSource.Timing(hovered.Item, hovered.Status);
-            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}  ·  drag to reorder";
+            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}";
         }
         if (text is null && _promptHovered)
-            text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  every {_cfg.PollSeconds}s\ndrag here to move  ·  + to add  ·  right-click for more";
+            text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  every {_cfg.PollSeconds}s\ndrag to move  ·  + to add  ·  right-click for more";
         Tip.Text = text ?? "";
         Tip.Foreground = _notice is not null && _noticeError ? _failBrush : _dim;
         TipRow.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
@@ -476,19 +475,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        // On a status: a click opens it, a drag reorders it (decided once the mouse moves).
+        // Dragging anywhere moves the bar; a click on a status without moving opens it.
         var seg = SegmentFrom(e.OriginalSource);
-        if (seg is not null && _renaming != seg)
-        {
-            _pressSeg = seg;
-            _pressPt = e.GetPosition(Bar);
-            _reordering = false;
-            Bar.CaptureMouse();
-            e.Handled = true;
-            return;
-        }
-
-        // Anywhere else (the > prompt, the hint line): move the whole bar.
         double x0 = Left, y0 = Top;
         try { DragMove(); } catch (InvalidOperationException) { }
 
@@ -498,59 +486,10 @@ public partial class MainWindow : Window
             Place();
             SavePosition();
         }
-    }
-
-    void OnBarMove(object sender, MouseEventArgs e)
-    {
-        if (_pressSeg is not { } seg || e.LeftButton != MouseButtonState.Pressed) return;
-        var p = e.GetPosition(Bar);
-        if (!_reordering)
+        else if (seg is not null && _renaming != seg)
         {
-            if (Math.Abs(p.X - _pressPt.X) < 5) return;
-            _reordering = true;
-            foreach (var x in _segs)
-                if (x.Hovered) { x.LeaveTimer?.Stop(); SetHover(x, false); }
-            seg.Root.Background = _hover;
-            Mouse.OverrideCursor = Cursors.SizeWE;
-            UpdateTip();
+            Open(seg);
         }
-
-        // The dragged status goes after every other status whose middle is left of the mouse.
-        int target = _segs.Where(o => o != seg)
-            .Count(o => o.Root.TranslatePoint(new Point(o.Root.ActualWidth / 2, 0), Bar).X < p.X);
-        int current = _segs.IndexOf(seg);
-        if (target == current) return;
-        _segs.RemoveAt(current);
-        _segs.Insert(target, seg);
-        Bar.Children.Remove(seg.Root);
-        Bar.Children.Insert(Bar.Children.IndexOf(_prompt!) + 1 + target, seg.Root);
-    }
-
-    void OnBarUp(object sender, MouseButtonEventArgs e)
-    {
-        if (_pressSeg is not { } seg) return;
-        bool dragged = _reordering;
-        EndPress(save: dragged);
-        if (!dragged) Open(seg);
-        e.Handled = true;
-    }
-
-    void EndPress(bool save)
-    {
-        if (_pressSeg is not { } seg) return;
-        _pressSeg = null;
-        bool dragged = _reordering;
-        _reordering = false;
-        Mouse.OverrideCursor = null;
-        if (Bar.IsMouseCaptured) Bar.ReleaseMouseCapture();
-        seg.Root.Background = seg.Hovered ? _hover : Brushes.Transparent;
-        if (dragged && save)
-        {
-            var shown = _segs.Select(x => x.Item).ToList();
-            _cfg.Items = shown.Concat(_cfg.Items.Except(shown)).ToList();
-            Save();
-        }
-        UpdateTip();
     }
 
     void Open(Segment s)
@@ -562,7 +501,7 @@ public partial class MainWindow : Window
 
     void OnRightUp(object sender, MouseButtonEventArgs e)
     {
-        if (_reordering) return;
+
         var menu = BuildMenu(SegmentFrom(e.OriginalSource));
         menu.PlacementTarget = Root;
         menu.Placement = PlacementMode.MousePoint;

@@ -24,7 +24,7 @@ sealed class Segment(WatchItem item, ItemStatus status)
     // "just now": Fresh is whether the outline is pulsing; FlashedFor is the event already flashed for.
     public bool Fresh;
     public DateTimeOffset? FlashedFor;
-    // The event the highlight is for, and when it ends (30 seconds on, or straight away on hover or click).
+    // The event the highlight is for, and when it ends (not until the tile is hovered).
     public DateTimeOffset? FreshEvent;
     public DateTime FreshUntil;
     public Grid Cell = null!;
@@ -610,8 +610,8 @@ string BarText(double p, int w)
 
     /// <summary>
     /// Keeps a tile's "just now" animation in step with its status: when a new event shows up while it is still
-    /// "just now", the tile flashes once, then its dot hops and a line sweeps under it, for 30 seconds or until
-    /// the tile is hovered or clicked.
+    /// "just now", the tile flashes once, then its dot hops and a line sweeps under it, and it
+    /// keeps going until the tile is hovered, so it can't be missed.
     /// </summary>
     void UpdateFresh(Segment s, bool animate = true)
     {
@@ -619,7 +619,7 @@ string BarText(double p, int w)
         {
             s.FreshEvent = ev;
             // Already under the mouse: you're looking at it, so there's nothing to draw attention to.
-            s.FreshUntil = s.Hovered ? DateTime.MinValue : DateTime.UtcNow.AddSeconds(30);
+            s.FreshUntil = s.Hovered ? DateTime.MinValue : DateTime.MaxValue;
         }
         bool fresh = DateTime.UtcNow < s.FreshUntil;
         if (fresh == s.Fresh) return;

@@ -32,6 +32,9 @@ public sealed record ItemStatus(
     /// <summary>For a branch: the commit it now points at.</summary>
     public string? Sha { get; init; }
 
+    /// <summary>For a list of PRs (approved): which ones, as owner/repo#n, to tell when a new one joins.</summary>
+    public IReadOnlyList<string>? Keys { get; init; }
+
     /// <summary>For a running build: the job and step it is on, and that job's own progress.</summary>
     public Stage? Stage { get; init; }
 
@@ -48,6 +51,7 @@ public static class StatusSource
         "pr" => PullRequest(it),
         "reviews" => Reviews(it),
         "branch" => Branch(it),
+        "approved" => Approved(it),
         _ => Task.FromResult(new ItemStatus(Kind.Error, it.Label ?? it.Type, "?", $"unknown type '{it.Type}'", null, "fix it in the config file")),
     };
 
@@ -57,6 +61,7 @@ public static class StatusSource
         "run" => System.IO.Path.GetFileNameWithoutExtension(it.Workflow ?? "run") + (it.Branch is null ? "" : ":" + it.Branch) + $" #{it.Number}",
         "pr" => $"pr#{it.Number}",
         "reviews" => "review requests",
+        "approved" => "my approved PRs",
         "branch" => $"{it.Repo?.Split('/').Last()}:{it.Branch}",
         _ => it.Type,
     };
@@ -70,6 +75,8 @@ public static class StatusSource
                 return it.Number is int n ? $"#{n}" : "pr";
             case "reviews":
                 return "rv";
+            case "approved":
+                return "ap";
             case "branch":
                 // Last part of the branch name; long ones are cut to 3 letters (development -> dev).
                 var last = (it.Branch ?? "br").Split('/').Last();
@@ -275,6 +282,8 @@ public static class StatusSource
         var by = st.By is null ? "" : " by " + st.By;
         if (it.Type == "branch")
             return $"pushed {Clock(s)}{by} · {Ago(s)}";
+        if (it.Type == "approved")
+            return $"last updated {Clock(s)} · {Ago(s)}";
         if (it.Type == "pr")
             return $"opened {Clock(s)}{by}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
         if (st.Kind == Kind.Running)
@@ -305,6 +314,34 @@ public static class StatusSource
         var more = n > 1 ? $" (+{n - 1} more)" : "";
         return new(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
             n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list");
+    }
+
+    /// <summary>Your open PRs that have been approved, ready to merge.</summary>
+    static async Task<ItemStatus> Approved(WatchItem it)
+    {
+        using var doc = await Gh.JsonAsync("search", "prs", "--author=@me", "--state=open", "--review=approved",
+            "--json", "number,title,url,repository,updatedAt", "--limit", "50", "--sort", "updated");
+        var arr = doc.RootElement;
+        int n = arr.GetArrayLength();
+        var name = DefaultName(it);
+        const string list = "https://github.com/pulls?q=is%3Aopen+is%3Apr+author%3A%40me+review%3Aapproved";
+        if (n == 0)
+            return new(Kind.Idle, name, "none", "none of your open PRs is approved yet", list, "open your PRs") { Keys = [] };
+
+        var keys = new List<string>();
+        var lines = new List<string>();
+        foreach (var pr in arr.EnumerateArray())
+        {
+            var repo = pr.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null;
+            int num = pr.GetProperty("number").GetInt32();
+            keys.Add($"{repo}#{num}");
+            if (lines.Count < 3) lines.Add($"#{num} {Trunc(Str(pr, "title") ?? "", 50)}");
+        }
+        var more = n > 3 ? $" · +{n - 3} more" : "";
+        var first = arr[0];
+        return new(Kind.Ok, name, $"{n} approved", string.Join(" · ", lines) + more,
+            n == 1 ? Str(first, "url") : list, n == 1 ? $"open #{first.GetProperty("number").GetInt32()} to merge" : "open your approved PRs")
+            { Keys = keys, Started = Date(first, "updatedAt") };
     }
 
     /// <summary>

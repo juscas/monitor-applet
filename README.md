@@ -43,6 +43,7 @@ Add a word after the link to set its tag, for example `owner/repo#418 lobby`.
 | `https://github.com/owner/repo/actions/runs/123456` | That one run, tagged with its run number (`mb#248`). Add several to watch builds of the same workflow side by side |
 | `owner/repo@development` or `https://github.com/owner/repo/tree/development` | Pushes to that branch. It pings (flash and a sound) on every new push and stays amber until you look; clicking opens what changed and marks it seen |
 | `reviews` | PRs waiting on your review |
+| `approved` | Your open PRs that have been approved. Green with a count, and it pings when another one gets approved; clicking opens the PR (or the list when there are several) |
 
 ## Config
 

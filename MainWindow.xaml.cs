@@ -186,7 +186,7 @@ public partial class MainWindow : Window
         "workflow" or "run" => 0,
         "branch" => 1,
         "pr" => 2,
-        "reviews" => 3,
+        "reviews" or "approved" => 3,
         _ => 4,
     };
 
@@ -382,7 +382,7 @@ string BarText(double p, int w)
         {
             // The elapsed time is what matters most on this line, so it stands out.
             var now = DateTimeOffset.UtcNow;
-            string? elapsed = seg.Item.Type is "pr" or "branch"
+            string? elapsed = seg.Item.Type is "pr" or "branch" or "approved"
                 ? (seg.Item.Type == "pr" ? st.Finished : st.Started) is { } t ? StatusSource.Ago(t) : null
                 : st.Started is { } a ? StatusSource.Span((st.Kind == Kind.Running ? now : st.Finished ?? now) - a) : null;
             // Highlights: who started it and when in their own colours; the elapsed time bold in the status colour.
@@ -443,7 +443,7 @@ string BarText(double p, int w)
         if (text is null && _input is not null)
             text = _renaming is not null
                 ? "type a new tag, or leave it empty for the automatic one\nenter: save  ·  esc: cancel"
-                : "paste a PR, workflow, run or branch link, owner/repo#123, owner/repo@branch, or 'reviews'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
+                : "paste a PR, workflow, run or branch link, owner/repo#123, owner/repo@branch, 'reviews' or 'approved'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
         if (text is null && hovered is not null)
         {
             FillInfo(hovered);
@@ -541,6 +541,15 @@ string BarText(double p, int w)
         {
             // Every new push pings, even while earlier ones are still unseen.
             if (settled && st.Kind == Kind.Review && st.Sha != prev.Sha)
+            {
+                Flash(s);
+                System.Media.SystemSounds.Asterisk.Play();
+            }
+        }
+        else if (s.Item.Type == "approved")
+        {
+            // A PR of yours that wasn't approved before now is.
+            if (settled && st.Keys is { } now && now.Except(prev.Keys ?? []).Any())
             {
                 Flash(s);
                 System.Media.SystemSounds.Asterisk.Play();

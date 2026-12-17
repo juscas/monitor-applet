@@ -27,7 +27,7 @@ public static partial class ItemParser
     [GeneratedRegex(@"branch:(\S+)")]
     private static partial Regex BranchQuery();
 
-    public const string Help = "Paste a PR link, a workflow link, a run link, owner/repo#123, owner/repo@branch, or 'reviews'.";
+    public const string Help = "Paste a PR link, a workflow link, a run link, owner/repo#123, owner/repo@branch, 'reviews', or 'approved'.";
 
     public static async Task<WatchItem> ParseAsync(string text, string? tag)
     {
@@ -37,6 +37,9 @@ public static partial class ItemParser
 
         if (text.Equals("reviews", StringComparison.OrdinalIgnoreCase) || text.Equals("review-requests", StringComparison.OrdinalIgnoreCase))
             return new WatchItem { Type = "reviews", Tag = tag };
+
+        if (text.Equals("approved", StringComparison.OrdinalIgnoreCase) || text.Equals("my-prs", StringComparison.OrdinalIgnoreCase))
+            return new WatchItem { Type = "approved", Tag = tag };
 
         if ((m = PrUrl().Match(text)).Success || (m = PrShort().Match(text)).Success)
             return new WatchItem { Type = "pr", Repo = m.Groups[1].Value, Number = int.Parse(m.Groups[2].Value), Tag = tag };

@@ -32,6 +32,9 @@ public sealed record ItemStatus(
     /// <summary>For a branch: the commit it now points at.</summary>
     public string? Sha { get; init; }
 
+    /// <summary>For a list status (reviews, approved): how many, shown in place of the dot.</summary>
+    public int? Count { get; init; }
+
     /// <summary>For a list of PRs (approved): which ones, as owner/repo#n, to tell when a new one joins.</summary>
     public IReadOnlyList<string>? Keys { get; init; }
 
@@ -312,8 +315,8 @@ public static class StatusSource
         var first = arr[0];
         var repo = first.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null;
         var more = n > 1 ? $" (+{n - 1} more)" : "";
-        return new(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
-            n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list");
+        return new ItemStatus(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
+            n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list") { Count = n };
     }
 
     /// <summary>Your open PRs that have been approved, ready to merge.</summary>
@@ -341,7 +344,7 @@ public static class StatusSource
         var first = arr[0];
         return new(Kind.Ok, name, $"{n} approved", string.Join(" · ", lines) + more,
             n == 1 ? Str(first, "url") : list, n == 1 ? $"open #{first.GetProperty("number").GetInt32()} to merge" : "open your approved PRs")
-            { Keys = keys, Started = Date(first, "updatedAt") };
+            { Keys = keys, Started = Date(first, "updatedAt"), Count = n };
     }
 
     /// <summary>

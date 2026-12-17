@@ -305,7 +305,9 @@ public partial class MainWindow : Window
         else
         {
             var y = _cfg.Style;
-            s.Symbol.Text = st.Kind switch
+            // A list status (reviews, approved) shows its count in bold instead of a dot.
+            bool counted = st.Count is > 0;
+            s.Symbol.Text = counted ? (st.Count > 99 ? "99+" : st.Count!.Value.ToString()) : st.Kind switch
             {
                 Kind.Ok => y.SymbolOk,
                 Kind.Fail => y.SymbolFail,
@@ -313,7 +315,14 @@ public partial class MainWindow : Window
                 Kind.Error => y.SymbolError,
                 _ => y.SymbolIdle,
             };
+            s.Symbol.FontWeight = counted ? FontWeights.ExtraBold : _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal;
             s.Symbol.Foreground = brush;
+            // The cell is one glyph wide; let it grow for a two-digit count.
+            if (s.Symbol.Parent is Grid cell)
+            {
+                cell.Width = counted ? double.NaN : _cellW;
+                cell.MinWidth = _cellW;
+            }
         }
         s.Detail.Text = DetailText(s);
         s.Detail.Foreground = brush;

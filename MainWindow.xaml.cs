@@ -377,10 +377,14 @@ public partial class MainWindow : Window
             if (counted)
             {
                 SetBadge(s.Badge, s.BadgeInk, st.Count > 99 ? "99+" : st.Count!.Value.ToString(), _cfg.Style.CountFont, inCell: true);
-                // Merges on a watched branch stand out: white on red. Other counts are dark on the status colour.
-                bool branch = s.Item.Type == "branch";
-                s.Badge.Background = branch ? new SolidColorBrush(KindColor(Kind.Fail)) : brush;
-                s.BadgeInk.Fill = branch ? Brushes.White : new SolidColorBrush(Col(_cfg.Theme.Background));
+                // Merges on a watched branch are white on red, approved PRs white on green; the review queue is
+                // dark on its status colour.
+                (s.Badge.Background, s.BadgeInk.Fill) = s.Item.Type switch
+                {
+                    "branch" => ((Brush)new SolidColorBrush(KindColor(Kind.Fail)), (Brush)Brushes.White),
+                    "approved" => (new SolidColorBrush(KindColor(Kind.Ok)), Brushes.White),
+                    _ => (brush, new SolidColorBrush(Col(_cfg.Theme.Background))),
+                };
             }
             s.Symbol.Text = st.Kind switch
             {

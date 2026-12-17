@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,6 +25,8 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public Border Root = null!;
     public ShapePath Spinner = null!;
     public TextBlock Symbol = null!;
+    public TextBlock TagText = null!;
+    public StackPanel Row = null!;
     public TextBlock Detail = null!;
     public Border DetailHost = null!;
 }
@@ -32,7 +35,7 @@ public partial class MainWindow : Window
 {
     readonly string _configPath;
     readonly string? _snapshotPath;
-    readonly int? _snapshotHover;
+    readonly string? _snapshotMode;
     AppConfig _cfg;
     readonly List<Segment> _segs = [];
     readonly DispatcherTimer _spin = new();
@@ -51,14 +54,26 @@ public partial class MainWindow : Window
     bool _anchorRight, _anchorBottom, _promptHovered;
     double _anchorX, _anchorY, _cw, _ch;
     string? _notice;
+    bool _noticeError;
     DispatcherTimer? _noticeTimer;
+    Brush _failBrush = null!;
 
-    public MainWindow(string configPath, string? snapshotPath = null, int? snapshotHover = null)
+    // Inline editing: the + button turns into a text box in the bar; rename swaps a tag for one.
+    TextBlock? _plus;
+    TextBox? _input;
+    Segment? _renaming;
+
+    // Drag to reorder: press on a status, move past a few pixels, and it follows the mouse.
+    Segment? _pressSeg;
+    Point _pressPt;
+    bool _reordering;
+
+    public MainWindow(string configPath, string? snapshotPath = null, string? snapshotMode = null)
     {
         InitializeComponent();
         _configPath = configPath;
         _snapshotPath = snapshotPath;
-        _snapshotHover = snapshotHover;
+        _snapshotMode = snapshotMode;
         _cfg = AppConfig.Load(configPath);
 
         ApplyStyle();
@@ -67,6 +82,9 @@ public partial class MainWindow : Window
 
         Root.MouseLeftButtonDown += OnLeftDown;
         Root.MouseRightButtonUp += OnRightUp;
+        Bar.MouseMove += OnBarMove;
+        Bar.MouseLeftButtonUp += OnBarUp;
+        Bar.LostMouseCapture += (_, _) => EndPress(save: _reordering);
         Loaded += OnLoaded;
 
         _spin.Tick += (_, _) => SpinTick();
@@ -84,6 +102,7 @@ public partial class MainWindow : Window
         _fg = Brush(t.Foreground);
         _dim = Brush(t.Dim);
         _hover = Brush(t.Hover);
+        _failBrush = Brush(t.Fail);
         _cRun = Col(t.Running); _cOk = Col(t.Ok); _cFail = Col(t.Fail); _cRev = Col(t.Review); _cDim = Col(t.Dim);
 
         Root.Background = Brush(t.Background);
@@ -140,8 +159,12 @@ public partial class MainWindow : Window
         var old = _segs.ToDictionary(s => s.Item.Key, s => s.Status);
         _segs.Clear();
         Bar.Children.Clear();
+        _input = null;
+        _renaming = null;
 
+        // The prompt is the grip for moving the whole bar.
         _prompt = Text("> ", _dim);
+        _prompt.Cursor = Cursors.SizeAll;
         _prompt.MouseEnter += (_, _) => { _promptHovered = true; UpdateTip(); };
         _prompt.MouseLeave += (_, _) => { _promptHovered = false; UpdateTip(); };
         Bar.Children.Add(_prompt);
@@ -154,8 +177,12 @@ public partial class MainWindow : Window
             Paint(seg);
         }
 
-        if (_segs.Count == 0)
-            Bar.Children.Add(Text("right-click to add", _dim));
+        _plus = Text(" + ", _dim);
+        _plus.Cursor = Cursors.Hand;
+        _plus.Visibility = _segs.Count < _cfg.MaxItems ? Visibility.Visible : Visibility.Collapsed;
+        _plus.MouseEnter += (_, _) => _plus.Foreground = _fg;
+        _plus.MouseLeave += (_, _) => _plus.Foreground = _dim;
+        Bar.Children.Add(_plus);
 
         UpdateTip();
         Relayout();
@@ -207,6 +234,7 @@ public partial class MainWindow : Window
 
         var tag = Text(StatusSource.DefaultTag(item), _dim);
         tag.Margin = new Thickness(3, 0, 2, 0);
+        s.TagText = tag;
 
         s.Detail = Text("", _fg);
         s.Detail.TextWrapping = TextWrapping.NoWrap;
@@ -217,6 +245,7 @@ public partial class MainWindow : Window
         row.Children.Add(cell);
         row.Children.Add(tag);
         row.Children.Add(s.DetailHost);
+        s.Row = row;
 
         s.Root = new Border
         {
@@ -229,6 +258,7 @@ public partial class MainWindow : Window
         };
         s.Root.MouseEnter += (_, _) =>
         {
+            if (_reordering || _renaming == s) return;
             s.LeaveTimer?.Stop();
             foreach (var other in _segs)
                 if (other != s && other.Hovered) { other.LeaveTimer?.Stop(); SetHover(other, false); }
@@ -332,23 +362,31 @@ public partial class MainWindow : Window
     {
         string? text = _notice;
         var hovered = _segs.FirstOrDefault(x => x.Hovered);
+        if (text is null && _input is not null)
+            text = _renaming is not null
+                ? "type a new tag, or leave it empty for the automatic one\nenter: save  ·  esc: cancel"
+                : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'; a word after it sets the tag\nenter: add  ·  esc: cancel";
+        if (text is null && _reordering)
+            text = "release to drop it here";
         if (text is null && hovered is not null)
         {
             var timing = StatusSource.Timing(hovered.Item, hovered.Status);
-            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}";
+            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}  ·  drag to reorder";
         }
         if (text is null && _promptHovered)
-            text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  right-click to add or remove  ·  every {_cfg.PollSeconds}s";
+            text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  every {_cfg.PollSeconds}s\ndrag here to move  ·  + to add  ·  right-click for more";
         Tip.Text = text ?? "";
+        Tip.Foreground = _notice is not null && _noticeError ? _failBrush : _dim;
         TipRow.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    void ShowNotice(string text)
+    void ShowNotice(string text, bool error = false)
     {
         _notice = text;
+        _noticeError = error;
         UpdateTip();
         _noticeTimer?.Stop();
-        _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(error ? 6 : 3) };
         _noticeTimer.Tick += (_, _) => { _noticeTimer!.Stop(); _notice = null; UpdateTip(); };
         _noticeTimer.Start();
     }
@@ -431,7 +469,26 @@ public partial class MainWindow : Window
 
     void OnLeftDown(object sender, MouseButtonEventArgs e)
     {
+        if (ReferenceEquals(e.OriginalSource, _plus))
+        {
+            StartAdd();
+            e.Handled = true;
+            return;
+        }
+
+        // On a status: a click opens it, a drag reorders it (decided once the mouse moves).
         var seg = SegmentFrom(e.OriginalSource);
+        if (seg is not null && _renaming != seg)
+        {
+            _pressSeg = seg;
+            _pressPt = e.GetPosition(Bar);
+            _reordering = false;
+            Bar.CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+
+        // Anywhere else (the > prompt, the hint line): move the whole bar.
         double x0 = Left, y0 = Top;
         try { DragMove(); } catch (InvalidOperationException) { }
 
@@ -441,10 +498,59 @@ public partial class MainWindow : Window
             Place();
             SavePosition();
         }
-        else if (seg is not null)
+    }
+
+    void OnBarMove(object sender, MouseEventArgs e)
+    {
+        if (_pressSeg is not { } seg || e.LeftButton != MouseButtonState.Pressed) return;
+        var p = e.GetPosition(Bar);
+        if (!_reordering)
         {
-            Open(seg);
+            if (Math.Abs(p.X - _pressPt.X) < 5) return;
+            _reordering = true;
+            foreach (var x in _segs)
+                if (x.Hovered) { x.LeaveTimer?.Stop(); SetHover(x, false); }
+            seg.Root.Background = _hover;
+            Mouse.OverrideCursor = Cursors.SizeWE;
+            UpdateTip();
         }
+
+        // The dragged status goes after every other status whose middle is left of the mouse.
+        int target = _segs.Where(o => o != seg)
+            .Count(o => o.Root.TranslatePoint(new Point(o.Root.ActualWidth / 2, 0), Bar).X < p.X);
+        int current = _segs.IndexOf(seg);
+        if (target == current) return;
+        _segs.RemoveAt(current);
+        _segs.Insert(target, seg);
+        Bar.Children.Remove(seg.Root);
+        Bar.Children.Insert(Bar.Children.IndexOf(_prompt!) + 1 + target, seg.Root);
+    }
+
+    void OnBarUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_pressSeg is not { } seg) return;
+        bool dragged = _reordering;
+        EndPress(save: dragged);
+        if (!dragged) Open(seg);
+        e.Handled = true;
+    }
+
+    void EndPress(bool save)
+    {
+        if (_pressSeg is not { } seg) return;
+        _pressSeg = null;
+        bool dragged = _reordering;
+        _reordering = false;
+        Mouse.OverrideCursor = null;
+        if (Bar.IsMouseCaptured) Bar.ReleaseMouseCapture();
+        seg.Root.Background = seg.Hovered ? _hover : Brushes.Transparent;
+        if (dragged && save)
+        {
+            var shown = _segs.Select(x => x.Item).ToList();
+            _cfg.Items = shown.Concat(_cfg.Items.Except(shown)).ToList();
+            Save();
+        }
+        UpdateTip();
     }
 
     void Open(Segment s)
@@ -456,79 +562,188 @@ public partial class MainWindow : Window
 
     void OnRightUp(object sender, MouseButtonEventArgs e)
     {
-        var seg = SegmentFrom(e.OriginalSource);
-        var menu = new ContextMenu();
-
-        MenuItem Item(string header, Action? click, bool enabled = true)
-        {
-            var mi = new MenuItem { Header = header, IsEnabled = enabled };
-            if (click is not null) mi.Click += (_, _) => click();
-            menu.Items.Add(mi);
-            return mi;
-        }
-
-        if (seg is not null)
-        {
-            Item(seg.Status.Name, null, false);
-            Item("Open", () => Open(seg), seg.Status.Url is not null);
-            if (seg.Item.Type == "workflow" && seg.Status.Kind == Kind.Fail && seg.Status.RunId is long id)
-                Item("Rerun failed jobs", () => _ = Rerun(seg, id));
-            Item("Refresh", () => { seg.NextPoll = DateTime.MinValue; });
-            Item("Change tag…", () => EditTag(seg));
-            Item("Remove", () => Remove(seg));
-            menu.Items.Add(new Separator());
-        }
-
-        bool full = _cfg.Items.Count >= _cfg.MaxItems;
-        Item(full ? $"Add status (full, {_cfg.MaxItems} max)" : "Add status…", () => _ = AddAsync(), !full);
-        Item("Refresh all", () => { foreach (var s in _segs) s.NextPoll = DateTime.MinValue; });
-        Item("Open config file", () =>
-        {
-            try { Process.Start(new ProcessStartInfo(_configPath) { UseShellExecute = true }); }
-            catch { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{_configPath}\"")); }
-        });
-        Item("Reload config", ReloadConfig);
-        menu.Items.Add(new Separator());
-        Item("Exit", Close);
-
+        if (_reordering) return;
+        var menu = BuildMenu(SegmentFrom(e.OriginalSource));
         menu.PlacementTarget = Root;
+        menu.Placement = PlacementMode.MousePoint;
         menu.IsOpen = true;
         e.Handled = true;
     }
 
-    async Task AddAsync()
+    ContextMenu BuildMenu(Segment? seg)
     {
-        string link = "", tag = "";
-        string? error = null;
-        while (true)
+        var styles = Ui.MenuStyles(_cfg.Theme, _cfg.Style);
+        var menu = new ContextMenu { Style = (Style)styles["menu"] };
+        menu.Resources.MergedDictionaries.Add(styles);
+
+        void Item(string header, Action? click, bool enabled = true)
         {
-            var dlg = new InputDialog("Add status", [(ItemParser.Help, link), ("Tag (optional; PRs use their number)", tag)], _cfg.Theme, _cfg.Style, error);
-            if (dlg.ShowDialog() != true) return;
-            (link, tag) = (dlg.Values[0], dlg.Values[1]);
-            try
+            var mi = new MenuItem { Header = header, IsEnabled = enabled };
+            if (click is not null) mi.Click += (_, _) => click();
+            menu.Items.Add(mi);
+        }
+
+        if (seg is not null)
+        {
+            var name = seg.Status.Name.Length > 40 ? seg.Status.Name[..39] + "…" : seg.Status.Name;
+            Item("> " + name, null, false);
+            Item("open", () => Open(seg), seg.Status.Url is not null);
+            if (seg.Item.Type == "workflow" && seg.Status.Kind == Kind.Fail && seg.Status.RunId is long id)
+                Item("rerun failed jobs", () => _ = Rerun(seg, id));
+            Item("refresh", () => { seg.NextPoll = DateTime.MinValue; });
+            Item("rename tag", () => StartRename(seg));
+            Item("remove", () => Remove(seg));
+            menu.Items.Add(new Separator { Style = (Style)styles["sep"] });
+        }
+
+        bool full = _cfg.Items.Count >= _cfg.MaxItems;
+        Item(full ? $"add status (full, {_cfg.MaxItems} max)" : "add status", StartAdd, !full);
+        Item("refresh all", () => { foreach (var s in _segs) s.NextPoll = DateTime.MinValue; });
+        Item("open config", () =>
+        {
+            try { Process.Start(new ProcessStartInfo(_configPath) { UseShellExecute = true }); }
+            catch { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{_configPath}\"")); }
+        });
+        Item("reload config", ReloadConfig);
+        menu.Items.Add(new Separator { Style = (Style)styles["sep"] });
+        Item("exit", Close);
+        return menu;
+    }
+
+    // ---------- inline editing ----------
+
+    TextBox MakeInput(string text, int chars) => new()
+    {
+        Template = Ui.BoxTemplate,
+        Text = text,
+        Width = Math.Ceiling(_charW * chars) + 8,
+        Background = Brushes.Black,
+        Foreground = _fg,
+        BorderBrush = _dim,
+        CaretBrush = _fg,
+        SelectionBrush = Brush(_cfg.Theme.Running),
+        FontFamily = _font,
+        FontSize = _cfg.Style.FontSize,
+        FontWeight = _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(2, 0, 2, 0),
+    };
+
+    void FocusInput(TextBox box)
+    {
+        Activate();
+        box.Focus();
+        Keyboard.Focus(box);
+        box.SelectAll();
+    }
+
+    /// <summary>Turns the + into a text box in the bar. Enter adds, Esc cancels.</summary>
+    void StartAdd()
+    {
+        if (_input is not null && _renaming is null) { FocusInput(_input); return; }
+        EndInput();
+        if (_segs.Count >= _cfg.MaxItems)
+        {
+            ShowNotice($"the bar is full ({_cfg.MaxItems} max); remove one first", error: true);
+            return;
+        }
+
+        var box = MakeInput("", 40);
+        Bar.Children.Insert(Bar.Children.IndexOf(_plus!), box);
+        _plus!.Visibility = Visibility.Collapsed;
+        _input = box;
+        box.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; await CommitAdd(box); }
+            else if (e.Key == Key.Escape) { e.Handled = true; EndInput(); }
+        };
+        // Clicking away from an empty box closes it; one with text in it stays.
+        box.LostKeyboardFocus += (_, _) =>
+        {
+            if (_input == box && !box.IsReadOnly && box.Text.Trim().Length == 0) EndInput();
+        };
+        FocusInput(box);
+        UpdateTip();
+    }
+
+    async Task CommitAdd(TextBox box)
+    {
+        if (box.IsReadOnly) return;
+        var text = box.Text.Trim();
+        if (text.Length == 0) { EndInput(); return; }
+
+        // "link" or "link tag words".
+        var parts = text.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        box.IsReadOnly = true;
+        ShowNotice("looking it up…");
+        try
+        {
+            var item = await ItemParser.ParseAsync(parts[0], parts.Length > 1 ? parts[1] : null);
+            if (_cfg.Items.Any(i => i.Key == item.Key))
             {
-                var item = await ItemParser.ParseAsync(link, tag);
-                if (_cfg.Items.Any(i => i.Key == item.Key)) { error = "That's already on the bar."; continue; }
-                _cfg.Items.Add(item);
-                Save();
-                Rebuild();
+                box.IsReadOnly = false;
+                ShowNotice("that's already on the bar", error: true);
+                FocusInput(box);
                 return;
             }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-            }
+            _cfg.Items.Add(item);
+            Save();
+            _notice = null;
+            Rebuild();
+        }
+        catch (Exception ex)
+        {
+            box.IsReadOnly = false;
+            ShowNotice(ex.Message, error: true);
+            FocusInput(box);
         }
     }
 
-    void EditTag(Segment s)
+    /// <summary>Swaps a status's tag for a text box. Enter saves (empty means automatic), Esc cancels.</summary>
+    void StartRename(Segment s)
     {
-        var dlg = new InputDialog("Change tag", [("Tag (leave empty for automatic)", s.Item.Tag ?? "")], _cfg.Theme, _cfg.Style);
-        if (dlg.ShowDialog() != true) return;
-        var v = dlg.Values[0];
-        s.Item.Tag = v.Length == 0 ? null : v;
-        Save();
-        Rebuild();
+        EndInput();
+        if (s.Hovered) { s.LeaveTimer?.Stop(); SetHover(s, false); }
+
+        var current = s.Item.Tag ?? StatusSource.DefaultTag(s.Item);
+        var box = MakeInput(current, Math.Max(8, current.Length + 4));
+        s.TagText.Visibility = Visibility.Collapsed;
+        s.Row.Children.Insert(s.Row.Children.IndexOf(s.TagText), box);
+        _input = box;
+        _renaming = s;
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                var v = box.Text.Trim();
+                s.Item.Tag = v.Length == 0 ? null : v;
+                Save();
+                Rebuild();
+            }
+            else if (e.Key == Key.Escape) { e.Handled = true; EndInput(); }
+        };
+        box.LostKeyboardFocus += (_, _) => { if (_input == box) EndInput(); };
+        FocusInput(box);
+        UpdateTip();
+    }
+
+    void EndInput()
+    {
+        if (_input is not { } box) return;
+        _input = null;
+        if (_renaming is { } r)
+        {
+            _renaming = null;
+            r.Row.Children.Remove(box);
+            r.TagText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            Bar.Children.Remove(box);
+            if (_plus is not null) _plus.Visibility = _segs.Count < _cfg.MaxItems ? Visibility.Visible : Visibility.Collapsed;
+        }
+        UpdateTip();
     }
 
     void Remove(Segment s)
@@ -685,15 +900,46 @@ public partial class MainWindow : Window
         var deadline = DateTime.UtcNow.AddSeconds(25);
         while (DateTime.UtcNow < deadline && _segs.Any(s => s.Status.Kind == Kind.Loading))
             await Task.Delay(300);
-        if (_snapshotHover is int i && i >= 0 && i < _segs.Count)
+        const double scale = 2;
+        void SavePng(BitmapSource bmp)
         {
-            SetHover(_segs[i], true);
-            await Task.Delay(400);
+            var e = new PngBitmapEncoder();
+            e.Frames.Add(BitmapFrame.Create(bmp));
+            using var fs = File.Create(_snapshotPath!);
+            e.Save(fs);
+        }
+
+        switch (_snapshotMode)
+        {
+            case { } m when int.TryParse(m, out var i) && i >= 0 && i < _segs.Count:
+                SetHover(_segs[i], true);
+                await Task.Delay(400);
+                break;
+            case "add":
+                StartAdd();
+                _input!.Text = "https://github.com/owner/repo/pull/418 lobby";
+                _input.CaretIndex = _input.Text.Length;
+                break;
+            case "rename" when _segs.Count > 1:
+                StartRename(_segs[1]);
+                break;
+            case "menu" when _segs.Count > 1:
+                var menu = BuildMenu(_segs[1]);
+                menu.PlacementTarget = Root;
+                menu.IsOpen = true;
+                await Task.Delay(400);
+                menu.UpdateLayout();
+                var mb = new RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth * scale), (int)Math.Ceiling(menu.ActualHeight * scale),
+                    96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                mb.Render(menu);
+                SavePng(mb);
+                menu.IsOpen = false;
+                Application.Current.Shutdown();
+                return;
         }
         await Task.Delay(150);
         UpdateLayout();
 
-        const double scale = 2;
         // Root is drawn at its offset inside the (larger) window, so render window-sized and crop to it.
         var rtb = new RenderTargetBitmap((int)Math.Ceiling(ActualWidth * scale), (int)Math.Ceiling(ActualHeight * scale),
             96 * scale, 96 * scale, PixelFormats.Pbgra32);
@@ -702,9 +948,7 @@ public partial class MainWindow : Window
         var crop = new Int32Rect((int)(at.X * scale), (int)(at.Y * scale),
             Math.Min((int)Math.Ceiling(Root.ActualWidth * scale), rtb.PixelWidth - (int)(at.X * scale)),
             Math.Min((int)Math.Ceiling(Root.ActualHeight * scale), rtb.PixelHeight - (int)(at.Y * scale)));
-        var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(new CroppedBitmap(rtb, crop)));
-        using (var fs = File.Create(_snapshotPath!)) enc.Save(fs);
+        SavePng(new CroppedBitmap(rtb, crop));
         Close();
     }
 

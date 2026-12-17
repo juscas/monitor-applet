@@ -21,9 +21,12 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public ItemStatus Status = status;
     public DateTime NextPoll = DateTime.MinValue;
     public bool Busy, Hovered;
-    // "just now": the outline pulses while the event is under a minute old; FlashedFor is the event already flashed for.
+    // "just now": Fresh is whether the outline is pulsing; FlashedFor is the event already flashed for.
     public bool Fresh;
     public DateTimeOffset? FlashedFor;
+    // The event the highlight is for, and when it ends (30 seconds on, or straight away on hover or click).
+    public DateTimeOffset? FreshEvent;
+    public DateTime FreshUntil;
     public DispatcherTimer? LeaveTimer;
     public Border Root = null!;
     public ShapePath Spinner = null!;
@@ -336,6 +339,7 @@ public partial class MainWindow : Window
             foreach (var other in _segs)
                 if (other != s && other.Hovered) { other.LeaveTimer?.Stop(); SetHover(other, false); }
             if (!s.Hovered) SetHover(s, true);
+            DismissFresh(s);
         };
         s.Root.MouseLeave += (_, _) =>
         {
@@ -577,12 +581,19 @@ string BarText(double p, int w)
     }
 
     /// <summary>
-    /// Keeps a tile's "just now" outline in step with its status: when its event is under a minute old the
-    /// outline pulses in the status colour (with one flash when that starts), then goes away.
+    /// Keeps a tile's "just now" outline in step with its status: when a new event shows up while it is still
+    /// "just now", the outline pulses in the status colour (with one flash when that starts) for 30 seconds,
+    /// or until the tile is hovered or clicked.
     /// </summary>
     void UpdateFresh(Segment s, bool animate = true)
     {
-        bool fresh = StatusSource.IsJustNow(s.Item, s.Status);
+        if (StatusSource.EventTime(s.Item, s.Status) is { } ev && ev != s.FreshEvent && StatusSource.IsJustNow(s.Item, s.Status))
+        {
+            s.FreshEvent = ev;
+            // Already under the mouse: you're looking at it, so there's nothing to draw attention to.
+            s.FreshUntil = s.Hovered ? DateTime.MinValue : DateTime.UtcNow.AddSeconds(30);
+        }
+        bool fresh = DateTime.UtcNow < s.FreshUntil;
         if (fresh == s.Fresh) return;
         s.Fresh = fresh;
         if (!fresh)
@@ -602,6 +613,13 @@ string BarText(double p, int w)
         });
         if (StatusSource.EventTime(s.Item, s.Status) != s.FlashedFor)
             Flash(s);
+    }
+
+    /// <summary>You've seen it: the highlight stops now.</summary>
+    void DismissFresh(Segment s)
+    {
+        s.FreshUntil = DateTime.MinValue;
+        UpdateFresh(s);
     }
 
     void Flash(Segment s)
@@ -1136,6 +1154,7 @@ string BarText(double p, int w)
                 foreach (var s in _segs)
                 {
                     s.Fresh = true;
+                    s.FreshUntil = DateTime.MaxValue;
                     s.Root.BorderBrush = new SolidColorBrush(KindColor(s.Status.Kind));
                 }
                 await Task.Delay(200);

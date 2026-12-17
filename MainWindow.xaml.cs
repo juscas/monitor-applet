@@ -202,16 +202,16 @@ public partial class MainWindow : Window
 
         // Measure the hint line on its own: re-measuring Root before the window is shown returns the cached size.
         // The hint is two lines: details and timing, then what a click does.
-        Tip.Text = "M\nM";
+        Tip.Text = "M\nM\nM\nM";
         Tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var withTip = _ch + Math.Ceiling(Tip.DesiredSize.Height) + 1;
 
         Tip.Text = tipText;
         TipRow.Visibility = tipVis;
 
-        // Room for the widest expansion: " " + name(26) + " " + bar + " " + word(~12) + " " + elapsed(6).
-        var expandChars = 49 + Math.Max(1, _cfg.Style.BarWidth);
-        Width = _cw + Math.Ceiling(_charW * expandChars);
+        // The info box may be wider than a short bar: give it room for about 72 characters.
+        // Also room for the add box (about 42 characters) to open at the end of the bar.
+        Width = Math.Max(_cw + Math.Ceiling(_charW * 42), Math.Ceiling(_charW * 80) + 18);
         Height = withTip + 2;
         Tip.MaxWidth = Width - 18;
         Place();
@@ -316,7 +316,6 @@ public partial class MainWindow : Window
         }
         s.Detail.Text = DetailText(s);
         s.Detail.Foreground = brush;
-        if (s.Hovered) AnimateDetail(s, DetailWidth(s));
         UpdateTip();
     }
 
@@ -337,6 +336,21 @@ public partial class MainWindow : Window
         return $" {Fit(st.Name, 26 + Math.Max(1, _cfg.Style.BarWidth) + 1, pad: false)} {st.Word}{took}";
     }
 
+    /// <summary>The info box's first line: full name, then progress bar, state and elapsed time.</summary>
+    string HeadLine(ItemStatus st)
+    {
+        var y = _cfg.Style;
+        if (st.Kind == Kind.Running && st.Progress is double p)
+        {
+            int w = Math.Max(1, y.BarWidth);
+            int n = (int)Math.Round(Math.Clamp(p, 0, 1) * w);
+            var bar = string.Concat(Enumerable.Repeat(y.BarFilled, n)) + string.Concat(Enumerable.Repeat(y.BarEmpty, w - n));
+            var elapsed = st.Started is { } s0 ? "  " + StatusSource.Span(DateTimeOffset.UtcNow - s0) : "";
+            return $"{st.Name}  {bar} {st.Word.Trim()}{elapsed}";
+        }
+        return $"{st.Name}  {st.Word}";
+    }
+
     static string Fit(string s, int n, bool pad = true) => s.Length > n ? s[..(n - 1)] + "…" : pad ? s.PadRight(n) : s;
 
     double DetailWidth(Segment s)
@@ -354,8 +368,9 @@ public partial class MainWindow : Window
     void SetHover(Segment s, bool on)
     {
         s.Hovered = on;
+        // Hover only highlights the status; everything about it shows in the info box below.
         s.Root.Background = on ? _hover : Brushes.Transparent;
-        AnimateDetail(s, on ? DetailWidth(s) : 0);
+        s.TagText.TextDecorations = on ? TextDecorations.Underline : null;
         UpdateTip();
     }
 
@@ -366,11 +381,20 @@ public partial class MainWindow : Window
         if (text is null && _input is not null)
             text = _renaming is not null
                 ? "type a new tag, or leave it empty for the automatic one\nenter: save  ·  esc: cancel"
-                : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'; a word after it sets the tag\nenter: add  ·  esc: cancel";
+                : "paste a PR, workflow or run link, owner/repo#123, or 'reviews'\na word after the link sets the tag\nenter: add  ·  esc: cancel";
         if (text is null && hovered is not null)
         {
-            var timing = StatusSource.Timing(hovered.Item, hovered.Status);
-            text = $"{hovered.Status.Detail}{(timing is null ? "" : "  ·  " + timing)}\nclick: {hovered.Status.ClickHint}";
+            // Up to four lines: name, progress and state in the status colour; details; timing; what a click does.
+            var st = hovered.Status;
+            var timing = StatusSource.Timing(hovered.Item, st);
+            Tip.Inlines.Clear();
+            Tip.Inlines.Add(new System.Windows.Documents.Run(HeadLine(st)) { Foreground = new SolidColorBrush(KindColor(st.Kind)) });
+            var click = st.ClickHint.Contains("right-click") ? st.ClickHint : st.ClickHint + "  ·  right-click for more";
+            Tip.Inlines.Add(new System.Windows.Documents.Run(
+                $"\n{st.Detail}{(timing is null ? "" : "\n" + timing)}\nclick: {click}"));
+            Tip.Foreground = _dim;
+            TipRow.Visibility = Visibility.Visible;
+            return;
         }
         if (text is null && _promptHovered)
             text = $"{_segs.Count}/{_cfg.MaxItems} watched  ·  every {_cfg.PollSeconds}s\ndrag to move  ·  + to add  ·  right-click for more";

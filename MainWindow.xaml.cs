@@ -26,7 +26,7 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public ShapePath Spinner = null!;
     public TextBlock Symbol = null!;
     public Border Badge = null!;
-    public TextBlock BadgeText = null!;
+    public ShapePath BadgeInk = null!;
     public TextBlock TagText = null!;
     public StackPanel Row = null!;
     public TextBlock Detail = null!;
@@ -225,6 +225,47 @@ public partial class MainWindow : Window
         Place();
     }
 
+    /// <summary>A circle the size of the spinner's, holding the number's outline; two digits stretch it into a pill.</summary>
+    (Border, ShapePath) MakeBadge()
+    {
+        var ink = new ShapePath
+        {
+            Fill = new SolidColorBrush(Col(_cfg.Theme.Background)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            SnapsToDevicePixels = false,
+        };
+        var d = _spinCircle.Height;
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(d / 2),
+            Padding = new Thickness(d * 0.22, 0, d * 0.22, 0),
+            MinWidth = d,
+            Height = d,
+            Child = ink,
+        };
+        return (b, ink);
+    }
+
+    /// <summary>
+    /// The number as an outline, sized so its digits are 60% of the circle's height and moved so the ink itself
+    /// starts at 0,0. Centring that box centres what you see, whatever the font's own spacing above and below.
+    /// </summary>
+    Geometry NumberInk(string text, string font)
+    {
+        var face = new Typeface(new FontFamily(font), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        FormattedText Ft(double size) => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, size,
+            Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        var probe = Ft(100).BuildGeometry(new Point()).Bounds;
+        var size = 100 * (_spinCircle.Height * 0.6) / Math.Max(1, probe.Height);
+        var g = Ft(size).BuildGeometry(new Point());
+        var r = g.Bounds;
+        g.Transform = new TranslateTransform(-r.X, -r.Y);
+        var flat = g.GetFlattenedPathGeometry();
+        flat.Freeze();
+        return flat;
+    }
+
     Segment MakeSegment(WatchItem item, ItemStatus status)
     {
         var s = new Segment(item, status);
@@ -240,29 +281,12 @@ public partial class MainWindow : Window
         var cell = new Grid { Width = _cellW, Height = _cellH };
         cell.Children.Add(s.Spinner);
         cell.Children.Add(s.Symbol);
-        // List statuses show a count badge instead: a dark number on a small square in the status colour.
-        s.BadgeText = new TextBlock
-        {
-            FontFamily = new FontFamily(_cfg.Style.CountFont),
-            FontWeight = FontWeights.Bold,
-            FontSize = Math.Max(6, Math.Round(_spinCircle.Height * 0.8)),
-            Foreground = new SolidColorBrush(Col(_cfg.Theme.Background)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        // A circle exactly where the spinner turns; two digits stretch it into a pill.
-        s.Badge = new Border
-        {
-            CornerRadius = new CornerRadius(_spinCircle.Height / 2),
-            Padding = new Thickness(1, 0, 1, 0),
-            MinWidth = _spinCircle.Width,
-            Height = _spinCircle.Height,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(_spinCircle.X, _spinCircle.Y, 0, 0),
-            Child = s.BadgeText,
-            Visibility = Visibility.Collapsed,
-        };
+        // List statuses show a count badge instead: a dark number in a circle the size of the spinner.
+        (s.Badge, s.BadgeInk) = MakeBadge();
+        s.Badge.HorizontalAlignment = HorizontalAlignment.Left;
+        s.Badge.VerticalAlignment = VerticalAlignment.Top;
+        s.Badge.Margin = new Thickness(_spinCircle.X, _spinCircle.Y, 0, 0);
+        s.Badge.Visibility = Visibility.Collapsed;
         cell.Children.Add(s.Badge);
 
         var tag = Text(StatusSource.DefaultTag(item), _dim);
@@ -343,7 +367,7 @@ public partial class MainWindow : Window
             s.Symbol.Visibility = counted ? Visibility.Collapsed : Visibility.Visible;
             if (counted)
             {
-                s.BadgeText.Text = st.Count > 99 ? "99+" : st.Count!.Value.ToString();
+                s.BadgeInk.Data = NumberInk(st.Count > 99 ? "99+" : st.Count!.Value.ToString(), _cfg.Style.CountFont);
                 s.Badge.Background = brush;
             }
             s.Symbol.Text = st.Kind switch
@@ -1032,6 +1056,42 @@ string BarText(double p, int w)
                 while (DateTime.UtcNow < until && _segs.Any(s => s.Status.Kind == Kind.Loading))
                     await Task.Delay(300);
                 break;
+            case "badges":
+            {
+                // Self-test: the real count badge in a range of fonts, with a spinner frame for scale.
+                string[] fonts = ["Consolas", "Cascadia Mono", "Lucida Console", "Courier New", "Segoe UI", "Segoe UI Variable Display",
+                    "Arial", "Verdana", "Tahoma", "Trebuchet MS", "Georgia", "Impact"];
+                var amber = new SolidColorBrush(KindColor(Kind.Review));
+                var green = new SolidColorBrush(KindColor(Kind.Ok));
+                var panel = new StackPanel { Background = new SolidColorBrush(Col(_cfg.Theme.Background)) };
+                foreach (var (f, i) in fonts.Select((f, i) => (f, i)))
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 3, 8, 3) };
+                    row.Children.Add(new TextBlock { Text = $"{(char)('A' + i)}  {f}", Width = 230, FontFamily = _font, FontSize = 12,
+                        Foreground = _dim, VerticalAlignment = VerticalAlignment.Center });
+                    var spin = new ShapePath { Data = _frames[0], Fill = amber, Stroke = amber, StrokeThickness = _cfg.Style.SpinnerOutline };
+                    row.Children.Add(new Grid { Width = _cellW, Height = _cellH, Children = { spin } });
+                    row.Children.Add(Text(" mb   ", _dim));
+                    foreach (var (n, brush) in new[] { ("6", amber), ("3", green), ("12", amber) })
+                    {
+                        var (b, ink) = MakeBadge();
+                        b.Background = brush;
+                        ink.Data = NumberInk(n, f);
+                        b.VerticalAlignment = VerticalAlignment.Center;
+                        row.Children.Add(new Grid { Height = _cellH, Children = { b } });
+                        row.Children.Add(Text(" rv  ", _dim));
+                    }
+                    panel.Children.Add(row);
+                }
+                panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                panel.Arrange(new Rect(panel.DesiredSize));
+                var pb = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * 3), (int)Math.Ceiling(panel.ActualHeight * 3),
+                    96 * 3, 96 * 3, PixelFormats.Pbgra32);
+                pb.Render(panel);
+                SavePng(pb);
+                Application.Current.Shutdown();
+                return;
+            }
             case "add":
                 StartAdd();
                 _input!.Text = "https://github.com/owner/repo/pull/418 lobby";

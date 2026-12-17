@@ -44,7 +44,7 @@ Add a word after the link to set its tag, for example `owner/repo#418 lobby`.
 | `owner/repo@development` or `https://github.com/owner/repo/tree/development` | Pushes to that branch. It pings (flash and a sound) on every new push and stays amber until you look; a round badge (white on red) counts the PRs merged since you last looked (kept across restarts), and hovering lists them; clicking opens what changed and marks it seen |
 | `reviews` | PRs waiting on your review |
 | `approved` | Your open PRs that have been approved. A white count on a green badge, and it pings when another one gets approved; clicking opens the PR (or the list when there are several) |
-| `pending` | Your open PRs (drafts left out) that aren't approved yet, with a count badge; ones with changes requested are marked in the info box |
+| `pending` | Your open PRs (drafts left out) that aren't approved yet, with a count badge; each line says who it's waiting on (or who requested changes), names in bold |
 
 ## Config
 

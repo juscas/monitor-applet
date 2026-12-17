@@ -335,25 +335,50 @@ public static class StatusSource
         string.Join("\n", items.Take(ListLines)) + (total > ListLines ? $"\n+{total - ListLines} more" : "");
 
     /// <summary>Your open PRs, drafts left out, that aren't approved yet; ones with changes requested are marked.</summary>
-    static async Task<ItemStatus> Pending(WatchItem it)
+static async Task<ItemStatus> Pending(WatchItem it)
     {
-        var fields = new[] { "--json", "number,title,url,repository,updatedAt", "--limit", "50" };
-        using var open = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--draft=false", "--sort", "updated", .. fields]);
-        using var approved = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--review=approved", .. fields]);
-        using var changes = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--review=changes_requested", .. fields]);
-        static string Key(JsonElement pr) =>
-            $"{(pr.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null)}#{pr.GetProperty("number").GetInt32()}";
-        var done = approved.RootElement.EnumerateArray().Select(Key).ToHashSet();
-        var asked = changes.RootElement.EnumerateArray().Select(Key).ToHashSet();
-        var prs = open.RootElement.EnumerateArray().Where(pr => !done.Contains(Key(pr))).ToList();
+        // One GraphQL search gives each PR's review state and who it is waiting on.
+        const string q = """
+            query { search(query: "is:open is:pr author:@me draft:false sort:updated-desc", type: ISSUE, first: 50) { nodes {
+              ... on PullRequest { number title url updatedAt reviewDecision repository { nameWithOwner }
+                reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
+                latestReviews(first: 10) { nodes { author { login } state } } } } } }
+            """;
+        using var doc = await Gh.JsonAsync("api", "graphql", "-f", "query=" + q);
+        var prs = doc.RootElement.GetProperty("data").GetProperty("search").GetProperty("nodes").EnumerateArray()
+            .Where(pr => pr.TryGetProperty("number", out _) && Str(pr, "reviewDecision") != "APPROVED")
+            .ToList();
 
         var name = DefaultName(it);
         const string list = "https://github.com/pulls?q=is%3Aopen+is%3Apr+author%3A%40me+draft%3Afalse+-review%3Aapproved";
         if (prs.Count == 0)
             return new(Kind.Idle, name, "none", "nothing of yours is waiting on review", list, "open your PRs");
 
-        var lines = prs.Select(pr => $"#{pr.GetProperty("number").GetInt32()} {Trunc(Str(pr, "title") ?? "", 60)}{(asked.Contains(Key(pr)) ? "  · changes requested" : "")}");
-        int nAsked = prs.Count(pr => asked.Contains(Key(pr)));
+        static IEnumerable<string> Names(JsonElement pr, string conn, Func<JsonElement, string?> pick) =>
+            pr.TryGetProperty(conn, out var c) && c.TryGetProperty("nodes", out var n)
+                ? n.EnumerateArray().Select(pick).OfType<string>() : [];
+        static string Bold(IEnumerable<string> names) => string.Join(", ", names.Select(x => $"**{x}**"));
+
+        int nAsked = 0;
+        // "#123 title", padded so the reviewer columns line up.
+        string Head(JsonElement pr) => $"#{pr.GetProperty("number").GetInt32()} {Trunc(Str(pr, "title") ?? "", 40)}";
+        int headW = prs.Max(pr => Head(pr).Length);
+        var lines = prs.Select(pr =>
+        {
+            // Who it waits on, in bold; or who asked for changes.
+            var waiting = Names(pr, "reviewRequests", r => r.TryGetProperty("requestedReviewer", out var rr) && rr.ValueKind == JsonValueKind.Object
+                ? Str(rr, "login") ?? Str(rr, "name") : null).ToList();
+            var changes = Names(pr, "latestReviews", r => Str(r, "state") == "CHANGES_REQUESTED" && r.TryGetProperty("author", out var au)
+                && au.ValueKind == JsonValueKind.Object ? Str(au, "login") : null).ToList();
+            if (changes.Count > 0) nAsked++;
+            var who = changes.Count > 0 ? $"changes requested by {Bold(changes)}"
+                : waiting.Count > 0 ? $"waiting on {Bold(waiting)}"
+                : "no reviewer requested";
+            return $"{Head(pr).PadRight(headW)}  · {who}";
+        }).ToList();
+
+        static string Key(JsonElement pr) =>
+            $"{(pr.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null)}#{pr.GetProperty("number").GetInt32()}";
         var first = prs[0];
         return new(Kind.Review, name, nAsked > 0 ? $"{prs.Count} pending, {nAsked} need changes" : $"{prs.Count} pending",
             Lines(lines, prs.Count),

@@ -3,12 +3,13 @@
 A one-line, terminal-style status bar for Windows that stays on top of other windows. It watches up to 10 GitHub things at once:
 workflow builds, pull requests, and your review queue.
 
-```
-> ◝mb ●pr ●go ●#2814 ●#15349 ●rv +
-```
+<img src="docs/demo.gif" width="623" alt="The bar: two builds running, a failed run, a watched branch with 6 new merges, PRs and a review queue. The branch and a PR animate because something just happened on them.">
 
-- **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, and a hollow dot idle (draft, closed or no runs). The review queue and approved PRs show their count as a small round badge, the size of the spinner circle (dark number on the status colour) instead of a dot.
-- **Hover a status:** it is highlighted, and the info box shows it in full. Builds show the run's title (e.g. `manual build feat/x (backend dev, profiler) +CHEATS #253`) and, while running, two lined-up bars: **run** for the whole action (steps across the jobs that run, skipped jobs left out) and **stage** for the job it is on, with the job, step and step count. Then who started it, when, how long it has run or took, and what clicking does. PRs show their author, when they were opened and last updated.
+<sub>Recorded from the app watching public repos (rust-lang/rust CI, cli/cli). The spinners are running builds; the hopping dots and sweeping lines are statuses where something just happened.</sub>
+
+- **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, purple merged, and a hollow dot idle (draft, closed or no runs). The review queue, a watched branch and your approved or pending PRs show a count in a small round badge instead of a dot.
+- **Just now:** when something happens on a status (a push, a PR update, a build finishing), the tile flashes, then its dot keeps hopping and a line sweeps under it until you hover it.
+- **Hover a status:** it is highlighted, and the info box shows it in full. Builds show the run's title and, while running, two lined-up bars: **run** for the whole action (steps across the jobs that run, skipped jobs left out) and **stage** for the job it is on, with the job, step and step count. Then who started it, when, how long it has run or took, and what clicking does. PRs show their author, when they were opened and last updated.
 - **Click** a status to open the run or PR in your browser.
 - **Order:** statuses group themselves: builds first, then PRs, then your review queue, each in the order you added them.
 - **`+`** opens a text box in the bar to add a status. Enter adds it and Esc cancels.
@@ -16,6 +17,29 @@ workflow builds, pull requests, and your review queue.
 - **Right-click** for a menu: rerun failed jobs, refresh, rename tag (edited in the bar), mark as seen (branches), remove, add a status, open or reload the config, or exit.
 - **Drag** anywhere on the bar to move it. It snaps to screen edges and expands away from the nearest edge.
 - A status flashes when its state changes, for example from running to passed.
+
+### What hovering shows
+
+A running build: the whole run and the current job, each with its own bar.
+
+<img src="docs/running.png" width="657" alt="Info box for a running build: run 80%, stage 76%, job 2/2, step 31/39, started by rust-bors[bot], running 4m52s">
+
+A failed build says where it failed. Right-click it to rerun the failed jobs.
+
+<img src="docs/failed.png" width="623" alt="Info box for a failed build: failed at Calculate job matrix, took 0m50s, finished 7m ago">
+
+A watched branch counts and lists the PRs merged since you last looked.
+
+<img src="docs/branch.png" width="928" alt="Info box for the cli/cli trunk branch: 5 merged, with the PR numbers and titles, pushed by BagToad 20h ago">
+
+PRs show their state in colour: merged in purple, failing checks in red.
+
+<img src="docs/merged.png" width="623" alt="Info box for a merged PR, in purple">
+<img src="docs/pr-checks.png" width="623" alt="Info box for a PR with a failing check, in red">
+
+Right-click for the menu:
+
+<img src="docs/menu.png" width="291" alt="Menu: open, rerun failed jobs, refresh, rename tag, remove (middle-click), add status, refresh all, open config, reload config, exit">
 
 ## Requirements
 

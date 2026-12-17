@@ -33,8 +33,8 @@ public sealed class StyleConfig
     public List<string> SpinnerFrames { get; set; } = ["◜", "◠", "◝", "◞", "◡", "◟"];
     public double SpinnerOutline { get; set; } = 1.2;
 
-    /// <summary>Font for the counts on list statuses (reviews, approved): narrow, condensed and bold.</summary>
-    public string CountFont { get; set; } = "Bahnschrift";
+    /// <summary>Font for the count badge on list statuses (reviews, approved).</summary>
+    public string CountFont { get; set; } = "Consolas";
     public int SpinnerIntervalMs { get; set; } = 110;
     public string BarFilled { get; set; } = "█";
     public string BarEmpty { get; set; } = "░";

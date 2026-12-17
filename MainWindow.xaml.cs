@@ -25,6 +25,8 @@ sealed class Segment(WatchItem item, ItemStatus status)
     public Border Root = null!;
     public ShapePath Spinner = null!;
     public TextBlock Symbol = null!;
+    public Border Badge = null!;
+    public TextBlock BadgeText = null!;
     public TextBlock TagText = null!;
     public StackPanel Row = null!;
     public TextBlock Detail = null!;
@@ -233,6 +235,28 @@ public partial class MainWindow : Window
         var cell = new Grid { Width = _cellW, Height = _cellH };
         cell.Children.Add(s.Spinner);
         cell.Children.Add(s.Symbol);
+        // List statuses show a count badge instead: a dark number on a small square in the status colour.
+        s.BadgeText = new TextBlock
+        {
+            FontFamily = new FontFamily(_cfg.Style.CountFont),
+            FontWeight = FontWeights.Bold,
+            FontSize = Math.Max(8, _cfg.Style.FontSize - 2),
+            Foreground = new SolidColorBrush(Col(_cfg.Theme.Background)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, -1, 0, 0),
+        };
+        s.Badge = new Border
+        {
+            CornerRadius = new CornerRadius(2),
+            Padding = new Thickness(2, 0, 2, 0),
+            MinWidth = Math.Max(_cellW, 12),
+            Height = Math.Max(12, _cfg.Style.FontSize - 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = s.BadgeText,
+            Visibility = Visibility.Collapsed,
+        };
+        cell.Children.Add(s.Badge);
 
         var tag = Text(StatusSource.DefaultTag(item), _dim);
         tag.Margin = new Thickness(3, 0, 2, 0);
@@ -296,6 +320,7 @@ public partial class MainWindow : Window
         bool spinning = st.Kind is Kind.Running or Kind.Loading;
         s.Spinner.Visibility = spinning ? Visibility.Visible : Visibility.Collapsed;
         s.Symbol.Visibility = spinning ? Visibility.Collapsed : Visibility.Visible;
+        if (spinning) s.Badge.Visibility = Visibility.Collapsed;
         if (spinning)
         {
             s.Spinner.Fill = brush;
@@ -305,9 +330,16 @@ public partial class MainWindow : Window
         else
         {
             var y = _cfg.Style;
-            // A list status (reviews, approved) shows its count in bold instead of a dot.
+            // A list status (reviews, approved) shows its count in a badge instead of a dot.
             bool counted = st.Count is > 0;
-            s.Symbol.Text = counted ? (st.Count > 99 ? "99+" : st.Count!.Value.ToString()) : st.Kind switch
+            s.Badge.Visibility = counted ? Visibility.Visible : Visibility.Collapsed;
+            s.Symbol.Visibility = counted ? Visibility.Collapsed : Visibility.Visible;
+            if (counted)
+            {
+                s.BadgeText.Text = st.Count > 99 ? "99+" : st.Count!.Value.ToString();
+                s.Badge.Background = brush;
+            }
+            s.Symbol.Text = st.Kind switch
             {
                 Kind.Ok => y.SymbolOk,
                 Kind.Fail => y.SymbolFail,
@@ -315,12 +347,6 @@ public partial class MainWindow : Window
                 Kind.Error => y.SymbolError,
                 _ => y.SymbolIdle,
             };
-            s.Symbol.FontWeight = counted ? FontWeights.Bold : _cfg.Style.Bold ? FontWeights.Bold : FontWeights.Normal;
-            s.Symbol.FontFamily = counted ? new FontFamily(_cfg.Style.CountFont) : _font;
-            s.Symbol.FontStretch = counted ? FontStretches.Condensed : FontStretches.Normal;
-            // Short as well as narrow: two points under the bar's size, centred on the tags.
-            s.Symbol.FontSize = counted ? Math.Max(8, _cfg.Style.FontSize - 2) : _cfg.Style.FontSize;
-            s.Symbol.VerticalAlignment = counted ? VerticalAlignment.Center : VerticalAlignment.Stretch;
             s.Symbol.Foreground = brush;
             // The cell is one glyph wide; let it grow for a two-digit count.
             if (s.Symbol.Parent is Grid cell)

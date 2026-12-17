@@ -56,6 +56,7 @@ public static class StatusSource
         "reviews" => Reviews(it),
         "branch" => Branch(it),
         "approved" => Approved(it),
+        "pending" => Pending(it),
         _ => Task.FromResult(new ItemStatus(Kind.Error, it.Label ?? it.Type, "?", $"unknown type '{it.Type}'", null, "fix it in the config file")),
     };
 
@@ -66,6 +67,7 @@ public static class StatusSource
         "pr" => $"pr#{it.Number}",
         "reviews" => "review requests",
         "approved" => "my approved PRs",
+        "pending" => "my pending PRs",
         "branch" => $"{it.Repo?.Split('/').Last()}:{it.Branch}",
         _ => it.Type,
     };
@@ -81,6 +83,8 @@ public static class StatusSource
                 return "rv";
             case "approved":
                 return "ap";
+            case "pending":
+                return "pd";
             case "branch":
                 // Last part of the branch name; long ones are cut to 3 letters (development -> dev).
                 var last = (it.Branch ?? "br").Split('/').Last();
@@ -286,7 +290,7 @@ public static class StatusSource
         var by = st.By is null ? "" : " by " + st.By;
         if (it.Type == "branch")
             return $"pushed {Clock(s)}{by} · {Ago(s)}";
-        if (it.Type == "approved")
+        if (it.Type is "approved" or "pending")
             return $"last updated {Clock(s)} · {Ago(s)}";
         if (it.Type == "pr")
             return $"opened {Clock(s)}{by}" + (st.Finished is { } u ? $" · updated {Ago(u)}" : "");
@@ -318,6 +322,34 @@ public static class StatusSource
         var more = n > 1 ? $" (+{n - 1} more)" : "";
         return new ItemStatus(Kind.Review, name, $"{n} waiting", $"{repo}#{first.GetProperty("number").GetInt32()} {Trunc(Str(first, "title") ?? "", 36)}{more}",
             n == 1 ? Str(first, "url") : list, n == 1 ? "open PR to review" : "open review list") { Count = n };
+    }
+
+    /// <summary>Your open PRs, drafts left out, that aren't approved yet; ones with changes requested are marked.</summary>
+    static async Task<ItemStatus> Pending(WatchItem it)
+    {
+        var fields = new[] { "--json", "number,title,url,repository,updatedAt", "--limit", "50" };
+        using var open = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--draft=false", "--sort", "updated", .. fields]);
+        using var approved = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--review=approved", .. fields]);
+        using var changes = await Gh.JsonAsync(["search", "prs", "--author=@me", "--state=open", "--review=changes_requested", .. fields]);
+        static string Key(JsonElement pr) =>
+            $"{(pr.TryGetProperty("repository", out var rp) ? Str(rp, "nameWithOwner") : null)}#{pr.GetProperty("number").GetInt32()}";
+        var done = approved.RootElement.EnumerateArray().Select(Key).ToHashSet();
+        var asked = changes.RootElement.EnumerateArray().Select(Key).ToHashSet();
+        var prs = open.RootElement.EnumerateArray().Where(pr => !done.Contains(Key(pr))).ToList();
+
+        var name = DefaultName(it);
+        const string list = "https://github.com/pulls?q=is%3Aopen+is%3Apr+author%3A%40me+draft%3Afalse+-review%3Aapproved";
+        if (prs.Count == 0)
+            return new(Kind.Idle, name, "none", "nothing of yours is waiting on review", list, "open your PRs");
+
+        var lines = prs.Take(3).Select(pr => $"#{pr.GetProperty("number").GetInt32()}{(asked.Contains(Key(pr)) ? " (changes requested)" : "")} {Trunc(Str(pr, "title") ?? "", 40)}");
+        var more = prs.Count > 3 ? $" · +{prs.Count - 3} more" : "";
+        int nAsked = prs.Count(pr => asked.Contains(Key(pr)));
+        var first = prs[0];
+        return new(Kind.Review, name, nAsked > 0 ? $"{prs.Count} pending, {nAsked} need changes" : $"{prs.Count} pending",
+            string.Join(" · ", lines) + more,
+            prs.Count == 1 ? Str(first, "url") : list, prs.Count == 1 ? $"open #{first.GetProperty("number").GetInt32()}" : "open your pending PRs")
+            { Count = prs.Count, Keys = prs.Select(Key).ToList(), Started = Date(first, "updatedAt") };
     }
 
     /// <summary>Your open PRs that have been approved, ready to merge.</summary>

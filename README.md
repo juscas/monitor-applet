@@ -11,7 +11,7 @@ workflow builds, pull requests, and your review queue.
 
 Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Choose **More info**, then **Run anyway**.
 
-To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`.
+To start it at login, put a shortcut to `MonitorApplet.exe` in `shell:startup`. To start it from the taskbar, pin the exe (or a Start menu shortcut to it). Launching it while it's already running brings the bar back instead of opening a second one.
 
 ## Build from source
 

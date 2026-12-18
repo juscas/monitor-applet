@@ -34,8 +34,13 @@ public partial class App : Application
         // One instance per config file.
         var key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(configPath.ToLowerInvariant())))[..16];
         _mutex = new Mutex(true, "MonitorApplet_" + key, out bool created);
+        // Launching it again (the pinned taskbar icon, the Start menu) brings the running bar back instead.
+        var show = new EventWaitHandle(false, EventResetMode.AutoReset, "MonitorApplet_show_" + key);
         if (!created && snapshot is null)
         {
+            // This launch came from a click, so it may hand bringing a window to the front over to the running one.
+            AllowSetForegroundWindow(-1);
+            show.Set();
             Shutdown();
             return;
         }
@@ -43,7 +48,16 @@ public partial class App : Application
         var w = new MainWindow(configPath, snapshot, mode);
         MainWindow = w;
         w.Show();
+
+        if (snapshot is null)
+            new Thread(() =>
+            {
+                while (show.WaitOne())
+                    Dispatcher.BeginInvoke(w.ShowBar);
+            }) { IsBackground = true, Name = "show requests" }.Start();
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
 
     void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {

@@ -1165,7 +1165,7 @@ string BarText(double p, int w)
     /// Brings the bar back: onto a screen if it's somewhere you can't see (a monitor that was unplugged),
     /// above other windows, and blinks it so you can spot it.
     /// </summary>
-    void ShowBar()
+    internal void ShowBar()
     {
         var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);

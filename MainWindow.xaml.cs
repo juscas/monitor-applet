@@ -444,6 +444,7 @@ public partial class MainWindow : Window
         s.Detail.Text = DetailText(s);
         s.Detail.Foreground = brush;
         UpdateTip();
+        UpdateTray();
     }
 
     string DetailText(Segment seg)
@@ -1118,6 +1119,71 @@ string BarText(double p, int w)
         PollTick();
 
         if (_snapshotPath is not null) _ = SnapshotAsync();
+        else
+        {
+            _tray = new Tray(_cfg.Theme.Background, ShowBar, () =>
+            {
+                // The menu closes on a click elsewhere only if the window has focus.
+                Activate();
+                var menu = BuildMenu(null);
+                menu.PlacementTarget = Root;
+                menu.Placement = PlacementMode.MousePoint;
+                menu.IsOpen = true;
+            });
+            UpdateTray();
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _tray?.Dispose();
+        _tray = null;
+        base.OnClosed(e);
+    }
+
+    // ---------- tray ----------
+
+    Tray? _tray;
+
+    /// <summary>The tray dot takes the colour of the most urgent status; the tooltip counts them.</summary>
+    void UpdateTray()
+    {
+        if (_tray is null) return;
+        int Count(params Kind[] k) => _segs.Count(s => k.Contains(s.Status.Kind));
+        int failed = Count(Kind.Fail, Kind.Error), running = Count(Kind.Running), waiting = Count(Kind.Review), ok = Count(Kind.Ok, Kind.Merged);
+        var c = KindColor(failed > 0 ? Kind.Fail : running > 0 ? Kind.Running : waiting > 0 ? Kind.Review : ok > 0 ? Kind.Ok : Kind.Idle);
+        var parts = new List<string>();
+        if (failed > 0) parts.Add($"{failed} failed");
+        if (running > 0) parts.Add($"{running} running");
+        if (waiting > 0) parts.Add($"{waiting} waiting");
+        if (ok > 0) parts.Add($"{ok} ok");
+        var tip = "Monitor applet" + (parts.Count > 0 ? "\n" + string.Join(" · ", parts) : _segs.Count == 0 ? "\nnothing watched yet" : "");
+        _tray.Update(System.Drawing.Color.FromArgb(c.R, c.G, c.B), tip);
+    }
+
+    /// <summary>
+    /// Brings the bar back: onto a screen if it's somewhere you can't see (a monitor that was unplugged),
+    /// above other windows, and blinks it so you can spot it.
+    /// </summary>
+    void ShowBar()
+    {
+        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        var bar = BarRect();
+        if (!vs.Contains(new Point(bar.Left + 4, bar.Top + 4)) || !vs.Contains(new Point(bar.Right - 4, bar.Bottom - 4)))
+        {
+            var wa = SystemParameters.WorkArea;
+            SetAnchors(new Rect(wa.Right - _cw - 16, wa.Bottom - _ch - 8, _cw, _ch));
+            Place();
+            SavePosition();
+        }
+        Topmost = false;
+        Topmost = true;
+        Activate();
+        Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(300))
+        {
+            RepeatBehavior = new RepeatBehavior(3),
+        });
     }
 
     protected override void OnSourceInitialized(EventArgs e)

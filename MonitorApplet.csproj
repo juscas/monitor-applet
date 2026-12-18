@@ -4,6 +4,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- Only for the notification-area icon; its namespaces are not imported everywhere, to keep WPF's names unambiguous. -->
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MonitorApplet</AssemblyName>
@@ -11,6 +13,11 @@
     <LangVersion>latest</LangVersion>
     <Version>0.1.0</Version>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
   <!-- dotnet publish -c Release -r win-x64: one exe with .NET inside, nothing to install. -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">

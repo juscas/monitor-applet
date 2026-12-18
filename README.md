@@ -40,6 +40,7 @@ To make the single-file exe that releases use: `dotnet publish -c Release -r win
 - **`+`** opens a text box in the bar to add a status. Enter adds it and Esc cancels.
 - **Middle-click** a status to remove it.
 - **Right-click** for a menu: rerun failed jobs, refresh, rename tag (edited in the bar), mark as seen (branches), remove, add a status, open or reload the config, or exit.
+- **Tray icon** by the clock: its dot is the colour of the most urgent status, and its tooltip counts them. Click it to bring the bar back on screen, right-click for the menu.
 - **Drag** anywhere on the bar to move it. It snaps to screen edges and expands away from the nearest edge.
 - A status flashes when its state changes, for example from running to passed.
 

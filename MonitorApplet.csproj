@@ -11,7 +11,7 @@
     <AssemblyName>MonitorApplet</AssemblyName>
     <RootNamespace>MonitorApplet</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 

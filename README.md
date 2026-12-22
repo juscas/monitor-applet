@@ -28,9 +28,9 @@ To make the single-file exe that releases use: `dotnet publish -c Release -r win
 
 ## What it looks like
 
-<img src="docs/demo.gif" width="623" alt="The bar: two builds running, a failed run, a watched branch with 6 new merges, PRs and a review queue. The branch and a PR animate because something just happened on them.">
+<img src="docs/features.gif" width="909" alt="A 42-second tour: the bar with new events hopping, hovering a running build, a failed build, a watched branch, a PR and the review queue, the right-click menu, adding, renaming and removing a status, dragging the bar to the top edge, and the tray icon.">
 
-<sub>Recorded from the app watching public repos (rust-lang/rust CI, cli/cli). The spinners are running builds; the hopping dots and sweeping lines are statuses where something just happened.</sub>
+<sub>The bar, info boxes and menu are drawn by the app watching public repos (rust-lang/rust CI, cli/cli); the desktop, cursor and tray are added around them, and the review queue is filled with cli/cli PRs as an example. The spinners are running builds; the hopping dots and sweeping lines are statuses where something just happened.</sub>
 
 - **Collapsed:** a symbol and a tag per status. PRs are tagged with their number and workflows with their initials, and you can rename any tag. A spinning arc means running, a green dot passed or approved, red failed or changes requested, amber waiting for review, purple merged, and a hollow dot idle (draft, closed or no runs). The review queue, a watched branch and your approved or pending PRs show a count in a small round badge instead of a dot.
 - **Just now:** when something happens on a status (a push, a PR update, a build finishing), the tile flashes, then its dot keeps hopping and a line sweeps under it until you hover it.
